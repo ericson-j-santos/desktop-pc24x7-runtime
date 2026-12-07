@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import time
 import re
 import urllib.error
 import urllib.request
@@ -18,10 +20,49 @@ SENTINEL = "OLLAMA_CPU_PILOT_OK"
 BASE = "http://127.0.0.1:11434"
 MAX_RESPONSE_BYTES = 131072
 CONTEXT_TOKENS = 2048
+GENERATION_TIMEOUT_SECONDS = 210
 
 
 class PilotBlocked(RuntimeError):
     """Sanitized, stable reason code only."""
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def memory_snapshot() -> dict[str, int | None]:
+    """Observe RAM without external commands, secrets or system changes."""
+    result = {"physical_total_bytes": None, "physical_available_bytes": None}
+    if os.name != "nt":
+        return result
+    try:
+        import ctypes
+        class MemoryStatus(ctypes.Structure):
+            _fields_ = [("length", ctypes.c_uint32), ("load", ctypes.c_uint32)] + [
+                (name, ctypes.c_uint64) for name in (
+                    "total_phys", "avail_phys", "total_page", "avail_page",
+                    "total_virtual", "avail_virtual", "avail_extended_virtual")]
+        state = MemoryStatus()
+        state.length = ctypes.sizeof(state)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(state)):
+            result.update(physical_total_bytes=int(state.total_phys),
+                          physical_available_bytes=int(state.avail_phys))
+    except (AttributeError, OSError, ValueError):
+        pass
+    return result
+
+
+def loaded_observation(model: dict[str, Any]) -> bool | None:
+    try:
+        items = http_json("/api/ps").get("models")
+        if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+            return None
+        return any(item.get("name") == MODEL and item.get("digest") == model["digest"]
+                   for item in items)
+    except PilotBlocked:
+        return None
 
 
 def http_json(path: str, *, payload: dict[str, Any] | None = None, timeout: int = 10) -> dict[str, Any]:
@@ -33,12 +74,20 @@ def http_json(path: str, *, payload: dict[str, Any] | None = None, timeout: int 
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(BASE + path, data=data, headers=headers, method="GET" if data is None else "POST")
     # Ignore proxy environment even if the host has HTTP(S)_PROXY configured.
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    stage = path.rsplit("/", 1)[-1]
     try:
         with opener.open(req, timeout=timeout) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
-    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError):
-        raise PilotBlocked("ollama_unreachable") from None
+    except urllib.error.HTTPError as exc:
+        raise PilotBlocked(f"ollama_{stage}_http_{exc.code}") from None
+    except TimeoutError:
+        raise PilotBlocked(f"ollama_{stage}_timeout") from None
+    except urllib.error.URLError as exc:
+        reason = "timeout" if isinstance(exc.reason, TimeoutError) else "unreachable"
+        raise PilotBlocked(f"ollama_{stage}_{reason}") from None
+    except OSError:
+        raise PilotBlocked(f"ollama_{stage}_transport_error") from None
     if len(raw) > MAX_RESPONSE_BYTES:
         raise PilotBlocked("response_too_large")
     try:
@@ -87,7 +136,7 @@ def smoke(model: dict[str, Any]) -> dict[str, Any]:
             "keep_alive": "1m",
             "options": {"temperature": 0, "seed": 42, "num_ctx": CONTEXT_TOKENS, "num_predict": 32},
         },
-        timeout=120,
+        timeout=GENERATION_TIMEOUT_SECONDS,
     )
     if generated.get("model") != MODEL:
         raise PilotBlocked("model_identity_mismatch")
@@ -120,7 +169,9 @@ def smoke(model: dict[str, Any]) -> dict[str, Any]:
     if type(tokens) is not int or tokens <= 0 or type(duration) is not int or duration <= 0:
         raise PilotBlocked("inference_metrics_missing")
     vram_bytes = active[0].get("size_vram")
+    load_duration = generated.get("load_duration")
     return {
+        "generation_load_ms": round(load_duration / 1_000_000) if type(load_duration) is int and load_duration >= 0 else None,
         "tokens_generated": tokens,
         "tokens_per_second": round(tokens * 1_000_000_000 / duration, 2),
         "observed_context": context,
@@ -159,7 +210,18 @@ def main(argv: list[str] | None = None) -> int:
         if args.mode == "inventory":
             evidence.update(state="installed_weights_verified_inference_not_tested", ok=True)
         else:
-            evidence.update(smoke(model))
+            evidence.update(generation_timeout_seconds=GENERATION_TIMEOUT_SECONDS,
+                            memory_before=memory_snapshot(),
+                            model_loaded_before=loaded_observation(model))
+            started = time.monotonic()
+            try:
+                evidence.update(smoke(model))
+            except PilotBlocked:
+                evidence["model_loaded_after_failure"] = loaded_observation(model)
+                raise
+            finally:
+                evidence.update(smoke_elapsed_ms=round((time.monotonic() - started) * 1000),
+                                memory_after=memory_snapshot())
             evidence.update(state="smoke_validated", ok=True)
     except PilotBlocked as exc:
         evidence.update(state=str(exc), ok=False)

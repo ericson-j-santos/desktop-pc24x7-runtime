@@ -21,7 +21,11 @@ on:
           - inventory
           - smoke
       candidate_sha:
-        description: "Required for DEV draft-PR inventory: exact reviewed full SHA"
+        description: "Exact reviewed full SHA for isolated DEV validation"
+        required: false
+        type: string
+      recovery_approval_comment_id:
+        description: "Exact owner approval comment in Runtime issue 31 (recovery branch only)"
         required: false
         type: string
 
@@ -30,7 +34,7 @@ permissions:
 
 concurrency:
   group: ${{ github.event_name == 'issue_comment' && format('ollama-comment-{0}', github.event.comment.id) || format('ollama-cpu-pilot-dev-{0}', github.ref) }}
-  cancel-in-progress: ${{ github.event_name != 'issue_comment' }}
+  cancel-in-progress: ${{ github.event_name != 'issue_comment' && github.ref != 'refs/heads/recovery/ollama-timeout-prevalidation-47708622531' }}
 
 jobs:
   resolve_rules:
@@ -38,6 +42,8 @@ jobs:
     if: >-
       github.actor == 'ericson-j-santos' && (
         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/recovery/ollama-timeout-prevalidation-47708622531' &&
+         inputs.mode == 'smoke' && inputs.candidate_sha == github.sha && github.triggering_actor == 'ericson-j-santos') ||
         (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' &&
          inputs.mode == 'inventory' && inputs.candidate_sha == github.sha) ||
         (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' &&
@@ -58,7 +64,7 @@ jobs:
          startsWith(github.event.comment.body, 'TODO39_INVENTORY_ONCE_'))
       )
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
@@ -83,7 +89,48 @@ jobs:
               core.setFailed('OLLAMA_RULES_SHA_UNVERIFIED');
               return;
             }
-            if (context.eventName === 'workflow_dispatch' &&
+            // Fixed recovery route; normal draft admission remains unchanged.
+            async function recoveryGate(github,context,env,phase,hostname){
+             const repo="desktop-pc24x7-runtime",owner="ericson-j-santos",branch="recovery/ollama-timeout-prevalidation-47708622531";
+             const base="1ae2773bea5ffc8dba603d8ae3c07137ce345017",rules="58dcd4200f412a866278027ba9e433439a03f3b3";
+             const reject=()=>{throw new Error("OLLAMA_RECOVERY_PREVALIDATION_REJECTED")};
+             const head=context.sha,inputs=context.payload.inputs||{},id=String(inputs.recovery_approval_comment_id||"");
+             if(context.eventName!=="workflow_dispatch"||context.actor!==owner||env.GITHUB_TRIGGERING_ACTOR!==owner||env.GITHUB_RUN_ATTEMPT!=="1"||context.repo.owner!==owner||context.repo.repo!==repo||context.ref!=="refs/heads/"+branch||inputs.mode!=="smoke"||inputs.candidate_sha!==head||!/^[0-9a-f]{40}$/.test(head)||!/^[1-9][0-9]{0,14}$/.test(id)||context.payload.repository?.id!==1383805412||context.payload.sender?.id!==60470500)reject();
+             if(phase!=="hosted"&&phase!=="physical")reject();
+             if(phase==="physical"&&(env.RUNNER_NAME!=="DESKTOP-PDQK954-runtime"||String(hostname).toUpperCase()!=="DESKTOP-PDQK954"))reject();
+             const args={owner,repo};
+             const [main,rule,ref,issue,approval,commit]=await Promise.all([
+             github.rest.repos.getBranch({...args,branch:"main"}),
+             github.rest.repos.getBranch({owner,repo:"chatgpt-operational-rules",branch:"main"}),
+             github.rest.repos.getBranch({...args,branch}),
+             github.rest.issues.get({...args,issue_number:31}),
+             github.rest.issues.getComment({...args,comment_id:Number(id)}),
+             github.rest.repos.getCommit({...args,ref:head})
+             ]);
+             const a=approval.data,b=commit.data;
+             if(main.data.commit.sha!==base||rule.data.commit.sha!==rules||ref.data.commit.sha!==head||ref.data.protected===true||issue.data.state!=="open"||issue.data.locked===true||issue.data.pull_request||a.id!==Number(id)||a.user?.id!==60470500||a.user?.login!==owner||a.author_association!=="OWNER"||a.created_at!==a.updated_at||a.issue_url!==`https://api.github.com/repos/${owner}/${repo}/issues/31`||a.body!==`TODO39_RECOVERY_PREVALIDATION_V1 ${head}\nDEV somente; uma inferencia local; sem merge, deploy, instalacao ou ampliacao de privilegios.`||b.sha!==head||b.parents?.length!==1||b.parents[0].sha!==base)reject();
+             const expected=[".github/workflows/ollama-cpu-pilot-dev.yml","scripts/ollama_cpu_pilot.py","tests/test_ollama_cpu_pilot.py","tests/test_ollama_timeout_repair.py"];
+             const files=b.files||[];
+             if(files.length!==4||files.map(f=>f.filename).sort().join("\n")!==expected.join("\n")||files.some(f=>!["modified","added"].includes(f.status)))reject();
+             if(phase==="hosted"){
+               let seen;
+               for(let i=0;i<3;i++){
+                 seen=(await github.rest.actions.listWorkflowRuns({...args,workflow_id:"ollama-cpu-pilot-dev.yml",branch,event:"workflow_dispatch",per_page:100})).data;
+                 if(seen.total_count>1)reject();
+                 if(seen.total_count===1)break;
+                 if(i<2)await new Promise(resolve=>setTimeout(resolve,750));
+               }
+               const runs=seen?.workflow_runs||[];
+               if(seen?.total_count!==1||runs.length!==1||runs[0].id!==context.runId||runs[0].head_sha!==head||runs[0].actor?.id!==60470500||runs[0].run_attempt!==1)reject();
+             }
+             const [lastRef,lastMain,lastRules]=await Promise.all([github.rest.repos.getBranch({...args,branch}),github.rest.repos.getBranch({...args,branch:"main"}),github.rest.repos.getBranch({owner,repo:"chatgpt-operational-rules",branch:"main"})]);
+             if(lastRef.data.commit.sha!==head||lastMain.data.commit.sha!==base||lastRules.data.commit.sha!==rules)reject();
+             return true;
+            }
+            if (context.eventName === 'workflow_dispatch' && context.ref === 'refs/heads/recovery/ollama-timeout-prevalidation-47708622531') {
+              await recoveryGate(github, context, process.env, 'hosted', '');
+              core.info('OLLAMA_RECOVERY_PREVALIDATION_ADMITTED');
+            } else if (context.eventName === 'workflow_dispatch' &&
                 context.ref !== 'refs/heads/main') {
               const ref = String(context.ref || '');
               const expected = String(context.payload.inputs?.candidate_sha || '').toLowerCase();
@@ -250,6 +297,26 @@ jobs:
             }
             core.setOutput('sha', sha);
 
+      - name: Checkout recovery candidate for isolated hosted validation
+        if: github.ref == 'refs/heads/recovery/ollama-timeout-prevalidation-47708622531'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Setup Python for recovery validation
+        if: github.ref == 'refs/heads/recovery/ollama-timeout-prevalidation-47708622531'
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - name: Execute existing and added Ollama regression tests before physical pickup
+        if: github.ref == 'refs/heads/recovery/ollama-timeout-prevalidation-47708622531'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -m pip install --disable-pip-version-check pytest==8.4.2 PyYAML==6.0.3
+          python -m pytest -q tests/test_ollama_cpu_pilot.py tests/test_ollama_timeout_repair.py
+
   pilot:
     needs: resolve_rules
     if: >-
@@ -260,7 +327,7 @@ jobs:
       contents: read
       issues: read
     runs-on: [self-hosted, Windows, X64, pc24x7, desktop-runtime, runtime-dev, desktop-pdqk954]
-    timeout-minutes: 5
+    timeout-minutes: 7
     env:
       TARGET_REPO: C:\\dev\\reqsys-v2-enterprise-real
       CORRELATION_ID: ollama-cpu-pilot-${{ github.run_id }}-${{ github.run_attempt }}
@@ -314,6 +381,49 @@ jobs:
         uses: actions/github-script@v7
         with:
           script: |
+            // Re-admit exactly the approved one-shot recovery on the physical runner.
+            async function recoveryGate(github,context,env,phase,hostname){
+             const repo="desktop-pc24x7-runtime",owner="ericson-j-santos",branch="recovery/ollama-timeout-prevalidation-47708622531";
+             const base="1ae2773bea5ffc8dba603d8ae3c07137ce345017",rules="58dcd4200f412a866278027ba9e433439a03f3b3";
+             const reject=()=>{throw new Error("OLLAMA_RECOVERY_PREVALIDATION_REJECTED")};
+             const head=context.sha,inputs=context.payload.inputs||{},id=String(inputs.recovery_approval_comment_id||"");
+             if(context.eventName!=="workflow_dispatch"||context.actor!==owner||env.GITHUB_TRIGGERING_ACTOR!==owner||env.GITHUB_RUN_ATTEMPT!=="1"||context.repo.owner!==owner||context.repo.repo!==repo||context.ref!=="refs/heads/"+branch||inputs.mode!=="smoke"||inputs.candidate_sha!==head||!/^[0-9a-f]{40}$/.test(head)||!/^[1-9][0-9]{0,14}$/.test(id)||context.payload.repository?.id!==1383805412||context.payload.sender?.id!==60470500)reject();
+             if(phase!=="hosted"&&phase!=="physical")reject();
+             if(phase==="physical"&&(env.RUNNER_NAME!=="DESKTOP-PDQK954-runtime"||String(hostname).toUpperCase()!=="DESKTOP-PDQK954"))reject();
+             const args={owner,repo};
+             const [main,rule,ref,issue,approval,commit]=await Promise.all([
+             github.rest.repos.getBranch({...args,branch:"main"}),
+             github.rest.repos.getBranch({owner,repo:"chatgpt-operational-rules",branch:"main"}),
+             github.rest.repos.getBranch({...args,branch}),
+             github.rest.issues.get({...args,issue_number:31}),
+             github.rest.issues.getComment({...args,comment_id:Number(id)}),
+             github.rest.repos.getCommit({...args,ref:head})
+             ]);
+             const a=approval.data,b=commit.data;
+             if(main.data.commit.sha!==base||rule.data.commit.sha!==rules||ref.data.commit.sha!==head||ref.data.protected===true||issue.data.state!=="open"||issue.data.locked===true||issue.data.pull_request||a.id!==Number(id)||a.user?.id!==60470500||a.user?.login!==owner||a.author_association!=="OWNER"||a.created_at!==a.updated_at||a.issue_url!==`https://api.github.com/repos/${owner}/${repo}/issues/31`||a.body!==`TODO39_RECOVERY_PREVALIDATION_V1 ${head}\nDEV somente; uma inferencia local; sem merge, deploy, instalacao ou ampliacao de privilegios.`||b.sha!==head||b.parents?.length!==1||b.parents[0].sha!==base)reject();
+             const expected=[".github/workflows/ollama-cpu-pilot-dev.yml","scripts/ollama_cpu_pilot.py","tests/test_ollama_cpu_pilot.py","tests/test_ollama_timeout_repair.py"];
+             const files=b.files||[];
+             if(files.length!==4||files.map(f=>f.filename).sort().join("\n")!==expected.join("\n")||files.some(f=>!["modified","added"].includes(f.status)))reject();
+             if(phase==="hosted"){
+               let seen;
+               for(let i=0;i<3;i++){
+                 seen=(await github.rest.actions.listWorkflowRuns({...args,workflow_id:"ollama-cpu-pilot-dev.yml",branch,event:"workflow_dispatch",per_page:100})).data;
+                 if(seen.total_count>1)reject();
+                 if(seen.total_count===1)break;
+                 if(i<2)await new Promise(resolve=>setTimeout(resolve,750));
+               }
+               const runs=seen?.workflow_runs||[];
+               if(seen?.total_count!==1||runs.length!==1||runs[0].id!==context.runId||runs[0].head_sha!==head||runs[0].actor?.id!==60470500||runs[0].run_attempt!==1)reject();
+             }
+             const [lastRef,lastMain,lastRules]=await Promise.all([github.rest.repos.getBranch({...args,branch}),github.rest.repos.getBranch({...args,branch:"main"}),github.rest.repos.getBranch({owner,repo:"chatgpt-operational-rules",branch:"main"})]);
+             if(lastRef.data.commit.sha!==head||lastMain.data.commit.sha!==base||lastRules.data.commit.sha!==rules)reject();
+             return true;
+            }
+            if (context.eventName === 'workflow_dispatch' && context.ref === 'refs/heads/recovery/ollama-timeout-prevalidation-47708622531') {
+              await recoveryGate(github, context, process.env, 'physical', require('os').hostname());
+              core.info('OLLAMA_RECOVERY_PHYSICAL_READBACK_OK');
+              return;
+            }
             const candidate = String(context.sha || '').toLowerCase();
             const expected = String(context.payload.inputs?.candidate_sha || '').toLowerCase();
             const ref = String(context.ref || '');
@@ -435,7 +545,7 @@ jobs:
             "--cwd", $env:TARGET_PATH,
             "--session-id", $env:SESSION_ID,
             "--risk", "1",
-            "--timeout", "200",
+            "--timeout", "270",
             "--expected-head", $env:ANCHOR_SHA,
             "--",
             "python", $pilot,

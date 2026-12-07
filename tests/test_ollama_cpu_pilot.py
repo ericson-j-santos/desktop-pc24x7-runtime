@@ -113,7 +113,7 @@ def test_smoke_uses_exact_local_model_and_checks_loaded_weights(monkeypatch, cap
         if path == "/api/tags":
             return weights()
         if path == "/api/generate":
-            assert timeout == 120
+            assert timeout == 210
             assert payload["model"] == "qwen2.5-coder:7b"
             assert payload["options"]["num_ctx"] == 2048
             assert payload["options"]["num_predict"] == 32
@@ -132,7 +132,7 @@ def test_smoke_uses_exact_local_model_and_checks_loaded_weights(monkeypatch, cap
     assert evidence["tokens_per_second"] == 4.0
     assert evidence["local_loaded_digest_verified"] is True
     assert evidence["vram_bytes"] == 0
-    assert calls == ["/api/tags", "/api/generate", "/api/ps"]
+    assert calls == ["/api/tags", "/api/ps", "/api/generate", "/api/ps"]
 
 
 @pytest.mark.parametrize(
@@ -626,5 +626,5 @@ def test_untrusted_issue_comments_cannot_cancel_active_pilot():
     cancellation = config["concurrency"]["cancel-in-progress"]
     assert "github.event.comment.id" in group
     assert "github.event_name == 'issue_comment'" in group
-    assert cancellation == "${{ github.event_name != 'issue_comment' }}"
+    assert cancellation == "${{ github.event_name != 'issue_comment' && github.ref != 'refs/heads/recovery/ollama-timeout-prevalidation-47708622531' }}"
     assert "cancel-in-progress: true" not in content.split("concurrency:", 1)[1].split("jobs:", 1)[0]
