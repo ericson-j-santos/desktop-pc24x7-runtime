@@ -99,3 +99,79 @@ def test_failure_keeps_sanitized_state_and_no_second_generation(monkeypatch, cap
     assert evidence['state'] == 'ollama_generate_timeout'
     assert evidence['model_loaded_before'] is False and evidence['model_loaded_after_failure'] is False
     assert calls == ['/api/tags','/api/ps','/api/generate','/api/ps']
+
+
+def _retention_fixture(monkeypatch, *, after, delay=0):
+    digest = 'a' * 64
+    target = {'name': pilot.MODEL, 'digest': digest, 'context_length': 2048, 'size_vram': 0}
+    other = {'name': 'PRIVATE_OTHER_MODEL', 'digest': 'b' * 64}
+    generated = threading.Event()
+    calls = []
+    def http(path, *, payload=None, timeout=10):
+        calls.append(path)
+        if path == '/api/tags':
+            return {'models': [{'name': pilot.MODEL, 'size': 4683087561, 'digest': digest, 'details': {'format':'gguf'}}]}
+        if path == '/api/generate':
+            assert payload['keep_alive'] == '5m'
+            assert timeout == 210
+            time.sleep(delay)
+            generated.set()
+            return {'model':pilot.MODEL,'done':True,'response':json.dumps({'sentinel':pilot.SENTINEL}), 'eval_count':8,'eval_duration':2_000_000_000}
+        if path == '/api/ps':
+            if not generated.is_set():
+                return {'models':[target, other]}
+            return {'models': after(target, other)}
+        raise AssertionError(path)
+    monkeypatch.setattr(pilot, 'http_json', http)
+    return calls
+
+
+@pytest.mark.parametrize('after,reason', [
+    (lambda target,other: [], 'local_loaded_model_absent'),
+    (lambda target,other: [other], 'local_loaded_model_absent'),
+    (lambda target,other: [{**target,'digest':'b'*64}], 'local_loaded_digest_mismatch'),
+    (lambda target,other: [target,{**target,'digest':'b'*64}], 'local_loaded_model_ambiguous'),
+    (lambda target,other: [target,target], 'local_loaded_model_ambiguous'),
+    (lambda target,other: [{**target,'context_length':1024}], 'context_not_verified'),
+    (lambda target,other: [target,None], 'loaded_models_invalid'),
+])
+def test_retention_negative(monkeypatch,capsys,after,reason):
+    calls = _retention_fixture(monkeypatch,after=after)
+    assert pilot.main(['--mode','smoke','--correlation-id','retention-test']) == 3
+    e = json.loads(capsys.readouterr().out)
+    assert e['state'] == reason and e['exact_response'] is True
+    assert not e.get('local_loaded_digest_verified',False)
+    assert calls.count('/api/generate') == 1
+    assert 'PRIVATE_OTHER_MODEL' not in json.dumps(e)
+
+
+def test_retention_observes_concurrent_models_without_disabling_digest(monkeypatch,capsys):
+    calls = _retention_fixture(monkeypatch, after=lambda target,other: [target,other],delay=2.2)
+    assert pilot.main(['--mode','smoke','--correlation-id','retention-test']) == 0
+    e = json.loads(capsys.readouterr().out)
+    assert e['running_before']['other_count'] == 1
+    assert e['running_during']['sample_count'] >= 1
+    assert e['running_during']['exact_seen'] is True
+    assert e['running_during']['other_model_seen'] is True
+    assert e['running_during']['monitor_stopped'] is True
+    assert e['running_after'] == {'named_count':1,'exact_count':1,'other_count':1}
+    assert e['local_loaded_digest_verified'] is True
+    assert calls.count('/api/generate') == 1
+    assert 'PRIVATE_OTHER_MODEL' not in json.dumps(e)
+
+
+@pytest.mark.parametrize('before', [None, [None], [{'name':pilot.MODEL,'digest':'b'*64}],
+    [{'name':pilot.MODEL,'digest':'a'*64},{'name':pilot.MODEL,'digest':'b'*64}]])
+def test_retention_rejects_unverified_running_identity_before_generation(monkeypatch,capsys,before):
+    calls = []
+    def http(path, **kw):
+        calls.append(path)
+        if path == '/api/tags':
+            return {'models':[{'name':pilot.MODEL,'size':4683087561,'digest':'a'*64,'details':{'format':'gguf'}}]}
+        if path == '/api/ps':
+            return {'models':before}
+        raise AssertionError('generation must be blocked')
+    monkeypatch.setattr(pilot,'http_json',http)
+    assert pilot.main(['--mode','smoke','--correlation-id','retention-test']) == 3
+    assert json.loads(capsys.readouterr().out)['state'] == 'running_before_identity_unverified'
+    assert calls == ['/api/tags','/api/ps']

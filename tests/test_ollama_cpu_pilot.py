@@ -163,16 +163,23 @@ def test_inference_rejects_false_positives(monkeypatch, capsys, broken, reason):
 
 def test_wrong_loaded_digest_is_blocked(monkeypatch, capsys):
     mod = module()
+    generated = False
     def fake_http(path, **kwargs):
+        nonlocal generated
         if path == "/api/tags":
             return weights()
         if path == "/api/generate":
+            generated = True
             return generation()
+        if not generated:
+            return loaded()
         return {"models": [{"name": "qwen2.5-coder:7b", "digest": "b" * 64, "context_length": 2048}]}
     monkeypatch.setattr(mod, "http_json", fake_http)
     code, evidence = run(mod, capsys, "smoke")
     assert code == 3
-    assert evidence["state"] == "local_loaded_model_not_verified"
+    assert generated
+    assert evidence["exact_response"] is True
+    assert evidence["state"] == "local_loaded_digest_mismatch"
 
 
 def test_unreachable_does_not_leak_provider_error(monkeypatch, capsys):

@@ -92,10 +92,10 @@ jobs:
             // Fixed recovery route; normal draft admission remains unchanged.
             async function recoveryGate(github,context,env,phase,hostname){
              const repo="desktop-pc24x7-runtime",owner="ericson-j-santos",branch="recovery/ollama-timeout-prevalidation-47708622531";
-             const base="1ae2773bea5ffc8dba603d8ae3c07137ce345017",rules="58dcd4200f412a866278027ba9e433439a03f3b3";
-             const reject=()=>{throw new Error("OLLAMA_RECOVERY_PREVALIDATION_REJECTED")};
+             const base="1ae2773bea5ffc8dba603d8ae3c07137ce345017",rules="58dcd4200f412a866278027ba9e433439a03f3b3",previous="b45c4eb63c62747079911a774542857492f0bcaf",previousRun=47721714365;
+             const reject=()=>{throw new Error("OLLAMA_RECOVERY_RETENTION_V2_REJECTED")};
              const head=context.sha,inputs=context.payload.inputs||{},id=String(inputs.recovery_approval_comment_id||"");
-             if(context.eventName!=="workflow_dispatch"||context.actor!==owner||env.GITHUB_TRIGGERING_ACTOR!==owner||env.GITHUB_RUN_ATTEMPT!=="1"||context.repo.owner!==owner||context.repo.repo!==repo||context.ref!=="refs/heads/"+branch||inputs.mode!=="smoke"||inputs.candidate_sha!==head||!/^[0-9a-f]{40}$/.test(head)||!/^[1-9][0-9]{0,14}$/.test(id)||context.payload.repository?.id!==1383805412||context.payload.sender?.id!==60470500)reject();
+             if(context.eventName!=="workflow_dispatch"||context.actor!==owner||env.GITHUB_TRIGGERING_ACTOR!==owner||env.GITHUB_RUN_ATTEMPT!=="1"||context.repo.owner!==owner||context.repo.repo!==repo||context.ref!=="refs/heads/"+branch||inputs.mode!=="smoke"||inputs.candidate_sha!==head||head===previous||!/^[0-9a-f]{40}$/.test(head)||!/^[1-9][0-9]{0,14}$/.test(id)||Number(id)===7467818120||context.payload.repository?.id!==1383805412||context.payload.sender?.id!==60470500)reject();
              if(phase!=="hosted"&&phase!=="physical")reject();
              if(phase==="physical"&&(env.RUNNER_NAME!=="DESKTOP-PDQK954-runtime"||String(hostname).toUpperCase()!=="DESKTOP-PDQK954"))reject();
              const args={owner,repo};
@@ -108,20 +108,20 @@ jobs:
              github.rest.repos.getCommit({...args,ref:head})
              ]);
              const a=approval.data,b=commit.data;
-             if(main.data.commit.sha!==base||rule.data.commit.sha!==rules||ref.data.commit.sha!==head||ref.data.protected===true||issue.data.state!=="open"||issue.data.locked===true||issue.data.pull_request||a.id!==Number(id)||a.user?.id!==60470500||a.user?.login!==owner||a.author_association!=="OWNER"||a.created_at!==a.updated_at||a.issue_url!==`https://api.github.com/repos/${owner}/${repo}/issues/31`||a.body!==`TODO39_RECOVERY_PREVALIDATION_V1 ${head}\nDEV somente; uma inferencia local; sem merge, deploy, instalacao ou ampliacao de privilegios.`||b.sha!==head||b.parents?.length!==1||b.parents[0].sha!==base)reject();
+             if(main.data.commit.sha!==base||rule.data.commit.sha!==rules||ref.data.commit.sha!==head||ref.data.protected===true||issue.data.state!=="open"||issue.data.locked===true||issue.data.pull_request||a.id!==Number(id)||a.user?.id!==60470500||a.user?.login!==owner||a.author_association!=="OWNER"||a.created_at!==a.updated_at||a.issue_url!==`https://api.github.com/repos/${owner}/${repo}/issues/31`||a.body!==`TODO39_RECOVERY_RETENTION_V2 ${head}\nContinuidade de ${previous}; DEV somente; uma inferencia local; sem merge, deploy, instalacao ou ampliacao de privilegios.`||b.sha!==head||b.parents?.length!==1||b.parents[0].sha!==previous)reject();
              const expected=[".github/workflows/ollama-cpu-pilot-dev.yml","scripts/ollama_cpu_pilot.py","tests/test_ollama_cpu_pilot.py","tests/test_ollama_timeout_repair.py"];
              const files=b.files||[];
-             if(files.length!==4||files.map(f=>f.filename).sort().join("\n")!==expected.join("\n")||files.some(f=>!["modified","added"].includes(f.status)))reject();
+             if(files.length!==4||files.map(f=>f.filename).sort().join("\n")!==expected.join("\n")||files.some(f=>f.status!=="modified"))reject();
              if(phase==="hosted"){
                let seen;
                for(let i=0;i<3;i++){
                  seen=(await github.rest.actions.listWorkflowRuns({...args,workflow_id:"ollama-cpu-pilot-dev.yml",branch,event:"workflow_dispatch",per_page:100})).data;
-                 if(seen.total_count>1)reject();
-                 if(seen.total_count===1)break;
+                 if(seen.total_count>2)reject();
+                 if(seen.total_count===2)break;
                  if(i<2)await new Promise(resolve=>setTimeout(resolve,750));
                }
-               const runs=seen?.workflow_runs||[];
-               if(seen?.total_count!==1||runs.length!==1||runs[0].id!==context.runId||runs[0].head_sha!==head||runs[0].actor?.id!==60470500||runs[0].run_attempt!==1)reject();
+               const runs=seen?.workflow_runs||[],prior=runs.filter(x=>x.id===previousRun),current=runs.filter(x=>x.id===context.runId);
+               if(seen?.total_count!==2||runs.length!==2||prior.length!==1||current.length!==1||prior[0].head_sha!==previous||prior[0].actor?.id!==60470500||prior[0].status!=="completed"||prior[0].conclusion!=="failure"||prior[0].run_attempt!==1||current[0].head_sha!==head||current[0].actor?.id!==60470500||current[0].run_attempt!==1||current[0].event!=="workflow_dispatch"||current[0].head_branch!==branch)reject();
              }
              const [lastRef,lastMain,lastRules]=await Promise.all([github.rest.repos.getBranch({...args,branch}),github.rest.repos.getBranch({...args,branch:"main"}),github.rest.repos.getBranch({owner,repo:"chatgpt-operational-rules",branch:"main"})]);
              if(lastRef.data.commit.sha!==head||lastMain.data.commit.sha!==base||lastRules.data.commit.sha!==rules)reject();
@@ -384,10 +384,10 @@ jobs:
             // Re-admit exactly the approved one-shot recovery on the physical runner.
             async function recoveryGate(github,context,env,phase,hostname){
              const repo="desktop-pc24x7-runtime",owner="ericson-j-santos",branch="recovery/ollama-timeout-prevalidation-47708622531";
-             const base="1ae2773bea5ffc8dba603d8ae3c07137ce345017",rules="58dcd4200f412a866278027ba9e433439a03f3b3";
-             const reject=()=>{throw new Error("OLLAMA_RECOVERY_PREVALIDATION_REJECTED")};
+             const base="1ae2773bea5ffc8dba603d8ae3c07137ce345017",rules="58dcd4200f412a866278027ba9e433439a03f3b3",previous="b45c4eb63c62747079911a774542857492f0bcaf",previousRun=47721714365;
+             const reject=()=>{throw new Error("OLLAMA_RECOVERY_RETENTION_V2_REJECTED")};
              const head=context.sha,inputs=context.payload.inputs||{},id=String(inputs.recovery_approval_comment_id||"");
-             if(context.eventName!=="workflow_dispatch"||context.actor!==owner||env.GITHUB_TRIGGERING_ACTOR!==owner||env.GITHUB_RUN_ATTEMPT!=="1"||context.repo.owner!==owner||context.repo.repo!==repo||context.ref!=="refs/heads/"+branch||inputs.mode!=="smoke"||inputs.candidate_sha!==head||!/^[0-9a-f]{40}$/.test(head)||!/^[1-9][0-9]{0,14}$/.test(id)||context.payload.repository?.id!==1383805412||context.payload.sender?.id!==60470500)reject();
+             if(context.eventName!=="workflow_dispatch"||context.actor!==owner||env.GITHUB_TRIGGERING_ACTOR!==owner||env.GITHUB_RUN_ATTEMPT!=="1"||context.repo.owner!==owner||context.repo.repo!==repo||context.ref!=="refs/heads/"+branch||inputs.mode!=="smoke"||inputs.candidate_sha!==head||head===previous||!/^[0-9a-f]{40}$/.test(head)||!/^[1-9][0-9]{0,14}$/.test(id)||Number(id)===7467818120||context.payload.repository?.id!==1383805412||context.payload.sender?.id!==60470500)reject();
              if(phase!=="hosted"&&phase!=="physical")reject();
              if(phase==="physical"&&(env.RUNNER_NAME!=="DESKTOP-PDQK954-runtime"||String(hostname).toUpperCase()!=="DESKTOP-PDQK954"))reject();
              const args={owner,repo};
@@ -400,20 +400,20 @@ jobs:
              github.rest.repos.getCommit({...args,ref:head})
              ]);
              const a=approval.data,b=commit.data;
-             if(main.data.commit.sha!==base||rule.data.commit.sha!==rules||ref.data.commit.sha!==head||ref.data.protected===true||issue.data.state!=="open"||issue.data.locked===true||issue.data.pull_request||a.id!==Number(id)||a.user?.id!==60470500||a.user?.login!==owner||a.author_association!=="OWNER"||a.created_at!==a.updated_at||a.issue_url!==`https://api.github.com/repos/${owner}/${repo}/issues/31`||a.body!==`TODO39_RECOVERY_PREVALIDATION_V1 ${head}\nDEV somente; uma inferencia local; sem merge, deploy, instalacao ou ampliacao de privilegios.`||b.sha!==head||b.parents?.length!==1||b.parents[0].sha!==base)reject();
+             if(main.data.commit.sha!==base||rule.data.commit.sha!==rules||ref.data.commit.sha!==head||ref.data.protected===true||issue.data.state!=="open"||issue.data.locked===true||issue.data.pull_request||a.id!==Number(id)||a.user?.id!==60470500||a.user?.login!==owner||a.author_association!=="OWNER"||a.created_at!==a.updated_at||a.issue_url!==`https://api.github.com/repos/${owner}/${repo}/issues/31`||a.body!==`TODO39_RECOVERY_RETENTION_V2 ${head}\nContinuidade de ${previous}; DEV somente; uma inferencia local; sem merge, deploy, instalacao ou ampliacao de privilegios.`||b.sha!==head||b.parents?.length!==1||b.parents[0].sha!==previous)reject();
              const expected=[".github/workflows/ollama-cpu-pilot-dev.yml","scripts/ollama_cpu_pilot.py","tests/test_ollama_cpu_pilot.py","tests/test_ollama_timeout_repair.py"];
              const files=b.files||[];
-             if(files.length!==4||files.map(f=>f.filename).sort().join("\n")!==expected.join("\n")||files.some(f=>!["modified","added"].includes(f.status)))reject();
+             if(files.length!==4||files.map(f=>f.filename).sort().join("\n")!==expected.join("\n")||files.some(f=>f.status!=="modified"))reject();
              if(phase==="hosted"){
                let seen;
                for(let i=0;i<3;i++){
                  seen=(await github.rest.actions.listWorkflowRuns({...args,workflow_id:"ollama-cpu-pilot-dev.yml",branch,event:"workflow_dispatch",per_page:100})).data;
-                 if(seen.total_count>1)reject();
-                 if(seen.total_count===1)break;
+                 if(seen.total_count>2)reject();
+                 if(seen.total_count===2)break;
                  if(i<2)await new Promise(resolve=>setTimeout(resolve,750));
                }
-               const runs=seen?.workflow_runs||[];
-               if(seen?.total_count!==1||runs.length!==1||runs[0].id!==context.runId||runs[0].head_sha!==head||runs[0].actor?.id!==60470500||runs[0].run_attempt!==1)reject();
+               const runs=seen?.workflow_runs||[],prior=runs.filter(x=>x.id===previousRun),current=runs.filter(x=>x.id===context.runId);
+               if(seen?.total_count!==2||runs.length!==2||prior.length!==1||current.length!==1||prior[0].head_sha!==previous||prior[0].actor?.id!==60470500||prior[0].status!=="completed"||prior[0].conclusion!=="failure"||prior[0].run_attempt!==1||current[0].head_sha!==head||current[0].actor?.id!==60470500||current[0].run_attempt!==1||current[0].event!=="workflow_dispatch"||current[0].head_branch!==branch)reject();
              }
              const [lastRef,lastMain,lastRules]=await Promise.all([github.rest.repos.getBranch({...args,branch}),github.rest.repos.getBranch({...args,branch:"main"}),github.rest.repos.getBranch({owner,repo:"chatgpt-operational-rules",branch:"main"})]);
              if(lastRef.data.commit.sha!==head||lastMain.data.commit.sha!==base||lastRules.data.commit.sha!==rules)reject();

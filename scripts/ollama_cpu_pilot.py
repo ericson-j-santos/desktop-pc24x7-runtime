@@ -10,6 +10,7 @@ import argparse
 import json
 import os
 import time
+import threading
 import re
 import urllib.error
 import urllib.request
@@ -21,6 +22,7 @@ BASE = "http://127.0.0.1:11434"
 MAX_RESPONSE_BYTES = 131072
 CONTEXT_TOKENS = 2048
 GENERATION_TIMEOUT_SECONDS = 210
+MODEL_KEEP_ALIVE = "5m"
 
 
 class PilotBlocked(RuntimeError):
@@ -54,15 +56,56 @@ def memory_snapshot() -> dict[str, int | None]:
     return result
 
 
-def loaded_observation(model: dict[str, Any]) -> bool | None:
+def running_observation(model: dict[str, Any], *, timeout: int = 10) -> dict[str, Any]:
+    """Sanitized scheduler observation; do not expose unrelated model names."""
     try:
-        items = http_json("/api/ps").get("models")
+        items = http_json("/api/ps", timeout=timeout).get("models")
         if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
-            return None
-        return any(item.get("name") == MODEL and item.get("digest") == model["digest"]
-                   for item in items)
-    except PilotBlocked:
-        return None
+            return {"state": "invalid", "other_count": None, "exact_count": None}
+        named = [item for item in items if item.get("name") == MODEL]
+        exact = [item for item in named if item.get("digest") == model["digest"]]
+        state = ("exact" if len(exact) == len(named) == 1 else
+                 "ambiguous" if len(named) > 1 else
+                 "digest_mismatch" if named else "absent")
+        return {"state": state, "other_count": len(items) - len(named),
+                "exact_count": len(exact)}
+    except PilotBlocked as exc:
+        return {"state": str(exc), "other_count": None, "exact_count": None}
+
+
+def loaded_observation(model: dict[str, Any]) -> bool | None:
+    observation = running_observation(model)
+    return (True if observation["state"] == "exact" else False
+            if observation["state"] in {"absent", "digest_mismatch", "ambiguous"} else None)
+
+
+class RunningMonitor:
+    """Bounded, read-only samples concurrent with a single generation."""
+    def __init__(self, model: dict[str, Any]):
+        self.model = model
+        self.stop = threading.Event()
+        self.samples: list[dict[str, Any]] = []
+        self.thread = threading.Thread(target=self._observe, daemon=True)
+
+    def _observe(self):
+        while not self.stop.wait(2) and len(self.samples) < 110:
+            self.samples.append(running_observation(self.model, timeout=2))
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_):
+        self.stop.set()
+        self.thread.join(timeout=3)
+
+    def summary(self):
+        rows = list(self.samples)
+        return {"sample_count": len(rows),
+                "exact_seen": any(x["state"] == "exact" for x in rows),
+                "other_model_seen": any((x["other_count"] or 0) > 0 for x in rows),
+                "states": sorted({x["state"] for x in rows}),
+                "monitor_stopped": not self.thread.is_alive()}
 
 
 def http_json(path: str, *, payload: dict[str, Any] | None = None, timeout: int = 10) -> dict[str, Any]:
@@ -117,27 +160,34 @@ def installed_model() -> dict[str, Any] | None:
     return {"name": MODEL, "size_bytes": size, "digest": digest}
 
 
-def smoke(model: dict[str, Any]) -> dict[str, Any]:
-    generated = http_json(
-        "/api/generate",
-        payload={
-            "model": MODEL,
-            "prompt": (
-                f"Retorne SOMENTE um objeto JSON com a chave sentinel e o valor {SENTINEL}. "
-                "Sem outras chaves, frases ou Markdown."
-            ),
-            "format": {
-                "type": "object",
-                "properties": {"sentinel": {"type": "string", "enum": [SENTINEL]}},
-                "required": ["sentinel"],
-                "additionalProperties": False,
-            },
-            "stream": False,
-            "keep_alive": "1m",
-            "options": {"temperature": 0, "seed": 42, "num_ctx": CONTEXT_TOKENS, "num_predict": 32},
-        },
-        timeout=GENERATION_TIMEOUT_SECONDS,
-    )
+def smoke(model: dict[str, Any], evidence: dict[str, Any]) -> dict[str, Any]:
+    monitor = RunningMonitor(model)
+    try:
+        with monitor:
+            generated = http_json(
+                "/api/generate",
+                payload={
+                    "model": MODEL,
+                    "prompt": (
+                        f"Retorne SOMENTE um objeto JSON com a chave sentinel e o valor {SENTINEL}. "
+                        "Sem outras chaves, frases ou Markdown."
+                    ),
+                    "format": {
+                        "type": "object",
+                        "properties": {"sentinel": {"type": "string", "enum": [SENTINEL]}},
+                        "required": ["sentinel"],
+                        "additionalProperties": False,
+                    },
+                    "stream": False,
+                    "keep_alive": MODEL_KEEP_ALIVE,
+                    "options": {"temperature": 0, "seed": 42, "num_ctx": CONTEXT_TOKENS, "num_predict": 32},
+                },
+                timeout=GENERATION_TIMEOUT_SECONDS,
+            )
+    finally:
+        evidence["running_during"] = monitor.summary()
+    if not evidence["running_during"]["monitor_stopped"]:
+        raise PilotBlocked("running_monitor_not_stopped")
     if generated.get("model") != MODEL:
         raise PilotBlocked("model_identity_mismatch")
     if generated.get("done") is not True:
@@ -153,15 +203,22 @@ def smoke(model: dict[str, Any]) -> dict[str, Any]:
             or set(parsed_response) != {"sentinel"}
             or parsed_response["sentinel"] != SENTINEL):
         raise PilotBlocked("response_contract_mismatch")
+    evidence["exact_response"] = True
     loaded = http_json("/api/ps").get("models")
     if not isinstance(loaded, list):
         raise PilotBlocked("loaded_models_invalid")
-    active = [
-        item for item in loaded
-        if isinstance(item, dict) and item.get("name") == MODEL and item.get("digest") == model["digest"]
-    ]
+    if not all(isinstance(item, dict) for item in loaded):
+        raise PilotBlocked("loaded_models_invalid")
+    named = [item for item in loaded if item.get("name") == MODEL]
+    active = [item for item in named if item.get("digest") == model["digest"]]
+    evidence["running_after"] = {"named_count": len(named), "exact_count": len(active),
+                                 "other_count": len(loaded) - len(named)}
+    if not named:
+        raise PilotBlocked("local_loaded_model_absent")
+    if len(named) != 1:
+        raise PilotBlocked("local_loaded_model_ambiguous")
     if len(active) != 1:
-        raise PilotBlocked("local_loaded_model_not_verified")
+        raise PilotBlocked("local_loaded_digest_mismatch")
     context = active[0].get("context_length")
     if type(context) is not int or context < CONTEXT_TOKENS:
         raise PilotBlocked("context_not_verified")
@@ -210,12 +267,18 @@ def main(argv: list[str] | None = None) -> int:
         if args.mode == "inventory":
             evidence.update(state="installed_weights_verified_inference_not_tested", ok=True)
         else:
+            before = running_observation(model)
             evidence.update(generation_timeout_seconds=GENERATION_TIMEOUT_SECONDS,
+                            keep_alive=MODEL_KEEP_ALIVE,
                             memory_before=memory_snapshot(),
-                            model_loaded_before=loaded_observation(model))
+                            running_before=before,
+                            model_loaded_before=(True if before["state"] == "exact" else False
+                                if before["state"] in {"absent", "ambiguous", "digest_mismatch"} else None))
+            if before["state"] not in {"exact", "absent"}:
+                raise PilotBlocked("running_before_identity_unverified")
             started = time.monotonic()
             try:
-                evidence.update(smoke(model))
+                evidence.update(smoke(model, evidence))
             except PilotBlocked:
                 evidence["model_loaded_after_failure"] = loaded_observation(model)
                 raise
