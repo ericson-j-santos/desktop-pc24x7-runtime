@@ -134,7 +134,7 @@ class Tests(TestCase):
         from datetime import datetime, timezone, timedelta
         now = datetime(2026, 12, 7, tzinfo=timezone.utc)
         model = {"digest":"a"*64}
-        for offset, classification, wait_seconds in [(5,"within_budget",7),(60,"outside_budget",None),(86401,"outside_budget",None)]:
+        for offset, classification, wait_seconds in [(5,"within_budget",7),(287,"within_budget",289),(289,"outside_budget",None),(86401,"outside_budget",None)]:
             item = {"name":"unrelated-private-model","digest":"b"*64,
                     "expires_at":(now+timedelta(seconds=offset)).isoformat()}
             with patch.object(m.pilot, "http_json", return_value={"models":[item]}):
@@ -164,3 +164,24 @@ class Tests(TestCase):
         self.assertEqual(call.call_count, 2)
         self.assertEqual(waits, [2])
         self.assertFalse(evidence["natural_expiry_observed"])
+
+    def test_expiry_wait_fits_observed_287_seconds(self):
+        evidence, waits = {}, []
+        elapsed = [0]
+        def pause(seconds):
+            waits.append(seconds)
+            elapsed[0] += seconds
+        with patch.object(m.pilot, "installed_model", return_value={"digest":"a"*64}), \
+             patch.object(m.pilot, "running_observation", side_effect=[{"state":"absent","other_count":1},{"state":"absent","other_count":0}]), \
+             patch.object(m, "resident_expiry", return_value={"classification":"within_budget","wait_seconds":289}):
+            m.exact_model(evidence, wait=True, pause=pause, monotonic=lambda:elapsed[0])
+        self.assertEqual(waits, [289])
+        self.assertTrue(evidence["natural_expiry_observed"])
+
+    def test_slow_preflight_never_overruns_watchdog_budget(self):
+        with patch.object(m.pilot, "installed_model", return_value={"digest":"a"*64}), \
+             patch.object(m.pilot, "running_observation", return_value={"state":"absent","other_count":1}), \
+             patch.object(m, "resident_expiry", return_value={"classification":"within_budget","wait_seconds":289}):
+            ticks = iter([0, 10])
+            with self.assertRaisesRegex(m.WindowsStateError, "smoke_expiry_deadline_exceeded"):
+                m.exact_model({}, wait=True, pause=lambda *_:self.fail("deadline"), monotonic=lambda:next(ticks))
