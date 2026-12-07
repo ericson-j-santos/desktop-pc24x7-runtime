@@ -92,15 +92,15 @@ jobs:
             // Fixed recovery route; normal draft admission remains unchanged.
             async function recoveryGate(github,context,env,phase,hostname){
              const owner="ericson-j-santos",repo="desktop-pc24x7-runtime",branch="recovery/ollama-timeout-prevalidation-47708622531";
-             const base="1ae2773bea5ffc8dba603d8ae3c07137ce345017",rules="58dcd4200f412a866278027ba9e433439a03f3b3",previous="2013a9cf301b12cd0cd6df3680406e22c669cac6",prior=[{id:47721714365,sha:"b45c4eb63c62747079911a774542857492f0bcaf"},{id:47723158167,sha:"d4fa0bc4730fc528abab837248db1e561095859b"},{id:47726996235,sha:"6fd75bc2dda840caffd1b047c8cd08b57e58e768"},{id:47728011814,sha:"b5f4321f903c8ce4777e548eb7ad41bff6c53eb1"},{id:47729633569,sha:"3a7505d5f5f0a89091d80f3c9cd9b4b84fca719f"},{id:47732267521,sha:"e8165546e50c3d3cb0533aa3c99a88fb661acd20"},{id:47734668653,sha:"d38a7aff81481902dc9db40062823f4dc8b56158"},{id:47748543042,sha:"02baed38b9f0c582906032fb102d871056b7f0b5"},{id:47748845516,sha:"f384e6f2a11a2f804aaeb14851b8fb9d9fea82df"},{id:47813417552,sha:"c849a3be042de67083b42cf00a2e28d12769abcd",conclusion:"success"},{id:47823971183,sha:previous}];
+             const base="1ae2773bea5ffc8dba603d8ae3c07137ce345017",rules="58dcd4200f412a866278027ba9e433439a03f3b3",previous="038459e22ef89baff17945c821d69e0c05bbed36",prior=[{id:47721714365,sha:"b45c4eb63c62747079911a774542857492f0bcaf"},{id:47723158167,sha:"d4fa0bc4730fc528abab837248db1e561095859b"},{id:47726996235,sha:"6fd75bc2dda840caffd1b047c8cd08b57e58e768"},{id:47728011814,sha:"b5f4321f903c8ce4777e548eb7ad41bff6c53eb1"},{id:47729633569,sha:"3a7505d5f5f0a89091d80f3c9cd9b4b84fca719f"},{id:47732267521,sha:"e8165546e50c3d3cb0533aa3c99a88fb661acd20"},{id:47734668653,sha:"d38a7aff81481902dc9db40062823f4dc8b56158"},{id:47748543042,sha:"02baed38b9f0c582906032fb102d871056b7f0b5"},{id:47748845516,sha:"f384e6f2a11a2f804aaeb14851b8fb9d9fea82df"},{id:47813417552,sha:"c849a3be042de67083b42cf00a2e28d12769abcd",conclusion:"success"},{id:47823971183,sha:"2013a9cf301b12cd0cd6df3680406e22c669cac6"},{id:47827064910,sha:previous}];
              const reject=()=>{throw Error("TODO39_CREATION_PARENT_ADMISSION_REJECTED")};
              const head=context.sha,inputs=context.payload.inputs||{},id=String(inputs.recovery_approval_comment_id||"");
-             if(context.eventName!=="workflow_dispatch"||context.actor!==owner||env.GITHUB_TRIGGERING_ACTOR!==owner||env.GITHUB_RUN_ATTEMPT!=="1"||context.repo.owner!==owner||context.repo.repo!==repo||context.ref!=="refs/heads/"+branch||inputs.mode!=="smoke"||inputs.candidate_sha!==head||head===previous||!/^[0-9a-f]{40}$/.test(head)||!/^[1-9][0-9]{0,14}$/.test(id)||[7467818120,7468037209,7468577327,7468710456,7468805214,7469340739,7469679107,7471639745,7471684808,7481010017,7482514978].includes(Number(id))||context.payload.repository?.id!==1383805412||context.payload.sender?.id!==60470500)reject();
+             if(context.eventName!=="workflow_dispatch"||context.actor!==owner||env.GITHUB_TRIGGERING_ACTOR!==owner||env.GITHUB_RUN_ATTEMPT!=="1"||context.repo.owner!==owner||context.repo.repo!==repo||context.ref!=="refs/heads/"+branch||inputs.mode!=="smoke"||inputs.candidate_sha!==head||head===previous||!/^[0-9a-f]{40}$/.test(head)||!/^[1-9][0-9]{0,14}$/.test(id)||[7467818120,7468037209,7468577327,7468710456,7468805214,7469340739,7469679107,7471639745,7471684808,7481010017,7482514978,7482971102].includes(Number(id))||context.payload.repository?.id!==1383805412||context.payload.sender?.id!==60470500)reject();
              if(!["hosted","physical"].includes(phase)||phase==="physical"&&(env.RUNNER_NAME!=="DESKTOP-PDQK954-runtime"||String(hostname).toUpperCase()!=="DESKTOP-PDQK954"))reject();
              const args={owner,repo};
              const [main,rule,ref,issue,approval,commit,gateway]=await Promise.all([github.rest.repos.getBranch({...args,branch:"main"}),github.rest.repos.getBranch({owner,repo:"chatgpt-operational-rules",branch:"main"}),github.rest.repos.getBranch({...args,branch}),github.rest.issues.get({...args,issue_number:31}),github.rest.issues.getComment({...args,comment_id:Number(id)}),github.rest.repos.getCommit({...args,ref:head}),github.rest.repos.getBranch({owner,repo:"reqsys-ollama-local-gateway",branch:"main"})]);
              const a=approval.data,b=commit.data;
-             if(main.data.commit.sha!==base||rule.data.commit.sha!==rules||gateway.data.commit.sha!=="daf11dd4063ba6299ffba5662c96f13c7015ba84"||ref.data.commit.sha!==head||ref.data.protected!==false||issue.data.state!=="open"||issue.data.locked||issue.data.pull_request||a.id!==Number(id)||a.user?.id!==60470500||a.user?.login!==owner||a.author_association!=="OWNER"||a.created_at!==a.updated_at||a.issue_url!==`https://api.github.com/repos/${owner}/${repo}/issues/31`||a.body!==`TODO39_SCHEDULER_ADMISSION_V11 ${head}\nObservacao limitada da capacidade e uma inferencia DEV Qwen 7B somente se elegivel; sem interromper processos, descarregar modelos, alterar ACL existente, token, privilegios, instalar, merge ou deploy.`||b.sha!==head||b.parents?.length!==1||b.parents[0].sha!==previous)reject();
+             if(main.data.commit.sha!==base||rule.data.commit.sha!==rules||gateway.data.commit.sha!=="daf11dd4063ba6299ffba5662c96f13c7015ba84"||ref.data.commit.sha!==head||ref.data.protected!==false||issue.data.state!=="open"||issue.data.locked||issue.data.pull_request||a.id!==Number(id)||a.user?.id!==60470500||a.user?.login!==owner||a.author_association!=="OWNER"||a.created_at!==a.updated_at||a.issue_url!==`https://api.github.com/repos/${owner}/${repo}/issues/31`||a.body!==`TODO39_RESIDENT_EXPIRY_V12 ${head}\nLeitura da expiracao natural de modelo residente e uma inferencia DEV Qwen 7B somente apos liberacao comprovada; sem interromper processos, descarregar modelos, alterar ACL existente, token, privilegios, instalar, merge ou deploy.`||b.sha!==head||b.parents?.length!==1||b.parents[0].sha!==previous)reject();
              const expected={".github/workflows/ollama-cpu-pilot-dev.yml":"modified","scripts/run_ollama_reserved_smoke.py":"modified","tests/test_ollama_reserved_smoke.py":"modified"};
              const files=b.files||[];
              if(files.length!==3||new Set(files.map(x=>x.filename)).size!==3||files.some(x=>expected[x.filename]!==x.status))reject();
@@ -108,12 +108,12 @@ jobs:
                let seen;
                for(let i=0;i<3;i++){
                  seen=(await github.rest.actions.listWorkflowRuns({...args,workflow_id:"ollama-cpu-pilot-dev.yml",branch,event:"workflow_dispatch",per_page:100})).data;
-                 if(seen.total_count>12)reject();
-                 if(seen.total_count===12)break;
+                 if(seen.total_count>13)reject();
+                 if(seen.total_count===13)break;
                  if(i<2)await new Promise(resolve=>setTimeout(resolve,750));
                }
                const runs=seen?.workflow_runs||[];
-               if(seen?.total_count!==12||runs.length!==12)reject();
+               if(seen?.total_count!==13||runs.length!==13)reject();
                for(const p of prior){const matches=runs.filter(x=>x.id===p.id);if(matches.length!==1||matches[0].head_sha!==p.sha||matches[0].actor?.id!==60470500||matches[0].status!=="completed"||matches[0].conclusion!==(p.conclusion||"failure")||matches[0].run_attempt!==1)reject()}
                const current=runs.filter(x=>x.id===context.runId);
                if(current.length!==1||current[0].head_sha!==head||current[0].actor?.id!==60470500||current[0].run_attempt!==1||current[0].event!=="workflow_dispatch"||current[0].head_branch!==branch)reject();
@@ -297,7 +297,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
       - name: Setup Python for recovery validation
         if: github.ref == 'refs/heads/recovery/ollama-timeout-prevalidation-47708622531'
@@ -386,7 +386,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: ${{ github.ref == 'refs/heads/recovery/ollama-timeout-prevalidation-47708622531' && 6 || 1 }}
+          fetch-depth: ${{ github.ref == 'refs/heads/recovery/ollama-timeout-prevalidation-47708622531' && 7 || 1 }}
           persist-credentials: false
 
       - name: Checkout canonical operational rules exact SHA
@@ -426,15 +426,15 @@ jobs:
             // Re-admit exactly the approved one-shot recovery on the physical runner.
             async function recoveryGate(github,context,env,phase,hostname){
              const owner="ericson-j-santos",repo="desktop-pc24x7-runtime",branch="recovery/ollama-timeout-prevalidation-47708622531";
-             const base="1ae2773bea5ffc8dba603d8ae3c07137ce345017",rules="58dcd4200f412a866278027ba9e433439a03f3b3",previous="2013a9cf301b12cd0cd6df3680406e22c669cac6",prior=[{id:47721714365,sha:"b45c4eb63c62747079911a774542857492f0bcaf"},{id:47723158167,sha:"d4fa0bc4730fc528abab837248db1e561095859b"},{id:47726996235,sha:"6fd75bc2dda840caffd1b047c8cd08b57e58e768"},{id:47728011814,sha:"b5f4321f903c8ce4777e548eb7ad41bff6c53eb1"},{id:47729633569,sha:"3a7505d5f5f0a89091d80f3c9cd9b4b84fca719f"},{id:47732267521,sha:"e8165546e50c3d3cb0533aa3c99a88fb661acd20"},{id:47734668653,sha:"d38a7aff81481902dc9db40062823f4dc8b56158"},{id:47748543042,sha:"02baed38b9f0c582906032fb102d871056b7f0b5"},{id:47748845516,sha:"f384e6f2a11a2f804aaeb14851b8fb9d9fea82df"},{id:47813417552,sha:"c849a3be042de67083b42cf00a2e28d12769abcd",conclusion:"success"},{id:47823971183,sha:previous}];
+             const base="1ae2773bea5ffc8dba603d8ae3c07137ce345017",rules="58dcd4200f412a866278027ba9e433439a03f3b3",previous="038459e22ef89baff17945c821d69e0c05bbed36",prior=[{id:47721714365,sha:"b45c4eb63c62747079911a774542857492f0bcaf"},{id:47723158167,sha:"d4fa0bc4730fc528abab837248db1e561095859b"},{id:47726996235,sha:"6fd75bc2dda840caffd1b047c8cd08b57e58e768"},{id:47728011814,sha:"b5f4321f903c8ce4777e548eb7ad41bff6c53eb1"},{id:47729633569,sha:"3a7505d5f5f0a89091d80f3c9cd9b4b84fca719f"},{id:47732267521,sha:"e8165546e50c3d3cb0533aa3c99a88fb661acd20"},{id:47734668653,sha:"d38a7aff81481902dc9db40062823f4dc8b56158"},{id:47748543042,sha:"02baed38b9f0c582906032fb102d871056b7f0b5"},{id:47748845516,sha:"f384e6f2a11a2f804aaeb14851b8fb9d9fea82df"},{id:47813417552,sha:"c849a3be042de67083b42cf00a2e28d12769abcd",conclusion:"success"},{id:47823971183,sha:"2013a9cf301b12cd0cd6df3680406e22c669cac6"},{id:47827064910,sha:previous}];
              const reject=()=>{throw Error("TODO39_CREATION_PARENT_ADMISSION_REJECTED")};
              const head=context.sha,inputs=context.payload.inputs||{},id=String(inputs.recovery_approval_comment_id||"");
-             if(context.eventName!=="workflow_dispatch"||context.actor!==owner||env.GITHUB_TRIGGERING_ACTOR!==owner||env.GITHUB_RUN_ATTEMPT!=="1"||context.repo.owner!==owner||context.repo.repo!==repo||context.ref!=="refs/heads/"+branch||inputs.mode!=="smoke"||inputs.candidate_sha!==head||head===previous||!/^[0-9a-f]{40}$/.test(head)||!/^[1-9][0-9]{0,14}$/.test(id)||[7467818120,7468037209,7468577327,7468710456,7468805214,7469340739,7469679107,7471639745,7471684808,7481010017,7482514978].includes(Number(id))||context.payload.repository?.id!==1383805412||context.payload.sender?.id!==60470500)reject();
+             if(context.eventName!=="workflow_dispatch"||context.actor!==owner||env.GITHUB_TRIGGERING_ACTOR!==owner||env.GITHUB_RUN_ATTEMPT!=="1"||context.repo.owner!==owner||context.repo.repo!==repo||context.ref!=="refs/heads/"+branch||inputs.mode!=="smoke"||inputs.candidate_sha!==head||head===previous||!/^[0-9a-f]{40}$/.test(head)||!/^[1-9][0-9]{0,14}$/.test(id)||[7467818120,7468037209,7468577327,7468710456,7468805214,7469340739,7469679107,7471639745,7471684808,7481010017,7482514978,7482971102].includes(Number(id))||context.payload.repository?.id!==1383805412||context.payload.sender?.id!==60470500)reject();
              if(!["hosted","physical"].includes(phase)||phase==="physical"&&(env.RUNNER_NAME!=="DESKTOP-PDQK954-runtime"||String(hostname).toUpperCase()!=="DESKTOP-PDQK954"))reject();
              const args={owner,repo};
              const [main,rule,ref,issue,approval,commit,gateway]=await Promise.all([github.rest.repos.getBranch({...args,branch:"main"}),github.rest.repos.getBranch({owner,repo:"chatgpt-operational-rules",branch:"main"}),github.rest.repos.getBranch({...args,branch}),github.rest.issues.get({...args,issue_number:31}),github.rest.issues.getComment({...args,comment_id:Number(id)}),github.rest.repos.getCommit({...args,ref:head}),github.rest.repos.getBranch({owner,repo:"reqsys-ollama-local-gateway",branch:"main"})]);
              const a=approval.data,b=commit.data;
-             if(main.data.commit.sha!==base||rule.data.commit.sha!==rules||gateway.data.commit.sha!=="daf11dd4063ba6299ffba5662c96f13c7015ba84"||ref.data.commit.sha!==head||ref.data.protected!==false||issue.data.state!=="open"||issue.data.locked||issue.data.pull_request||a.id!==Number(id)||a.user?.id!==60470500||a.user?.login!==owner||a.author_association!=="OWNER"||a.created_at!==a.updated_at||a.issue_url!==`https://api.github.com/repos/${owner}/${repo}/issues/31`||a.body!==`TODO39_SCHEDULER_ADMISSION_V11 ${head}\nObservacao limitada da capacidade e uma inferencia DEV Qwen 7B somente se elegivel; sem interromper processos, descarregar modelos, alterar ACL existente, token, privilegios, instalar, merge ou deploy.`||b.sha!==head||b.parents?.length!==1||b.parents[0].sha!==previous)reject();
+             if(main.data.commit.sha!==base||rule.data.commit.sha!==rules||gateway.data.commit.sha!=="daf11dd4063ba6299ffba5662c96f13c7015ba84"||ref.data.commit.sha!==head||ref.data.protected!==false||issue.data.state!=="open"||issue.data.locked||issue.data.pull_request||a.id!==Number(id)||a.user?.id!==60470500||a.user?.login!==owner||a.author_association!=="OWNER"||a.created_at!==a.updated_at||a.issue_url!==`https://api.github.com/repos/${owner}/${repo}/issues/31`||a.body!==`TODO39_RESIDENT_EXPIRY_V12 ${head}\nLeitura da expiracao natural de modelo residente e uma inferencia DEV Qwen 7B somente apos liberacao comprovada; sem interromper processos, descarregar modelos, alterar ACL existente, token, privilegios, instalar, merge ou deploy.`||b.sha!==head||b.parents?.length!==1||b.parents[0].sha!==previous)reject();
              const expected={".github/workflows/ollama-cpu-pilot-dev.yml":"modified","scripts/run_ollama_reserved_smoke.py":"modified","tests/test_ollama_reserved_smoke.py":"modified"};
              const files=b.files||[];
              if(files.length!==3||new Set(files.map(x=>x.filename)).size!==3||files.some(x=>expected[x.filename]!==x.status))reject();
@@ -442,12 +442,12 @@ jobs:
                let seen;
                for(let i=0;i<3;i++){
                  seen=(await github.rest.actions.listWorkflowRuns({...args,workflow_id:"ollama-cpu-pilot-dev.yml",branch,event:"workflow_dispatch",per_page:100})).data;
-                 if(seen.total_count>12)reject();
-                 if(seen.total_count===12)break;
+                 if(seen.total_count>13)reject();
+                 if(seen.total_count===13)break;
                  if(i<2)await new Promise(resolve=>setTimeout(resolve,750));
                }
                const runs=seen?.workflow_runs||[];
-               if(seen?.total_count!==12||runs.length!==12)reject();
+               if(seen?.total_count!==13||runs.length!==13)reject();
                for(const p of prior){const matches=runs.filter(x=>x.id===p.id);if(matches.length!==1||matches[0].head_sha!==p.sha||matches[0].actor?.id!==60470500||matches[0].status!=="completed"||matches[0].conclusion!==(p.conclusion||"failure")||matches[0].run_attempt!==1)reject()}
                const current=runs.filter(x=>x.id===context.runId);
                if(current.length!==1||current[0].head_sha!==head||current[0].actor?.id!==60470500||current[0].run_attempt!==1||current[0].event!=="workflow_dispatch"||current[0].head_branch!==branch)reject();

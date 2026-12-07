@@ -1,6 +1,8 @@
 """One governed DEV smoke using the already qualified Windows reservation."""
 from __future__ import annotations
 import json
+from datetime import datetime, timezone
+from math import ceil
 import os
 from pathlib import Path
 import re
@@ -21,8 +23,41 @@ QUALIFIED_RUN = "47813417552"
 CLAIM_NAME = "ollama-smoke-proof-v1"
 
 
-SCHEDULER_ATTEMPTS = 3
-SCHEDULER_INTERVAL = 8
+MAX_EXPIRY_WAIT_SECONDS = 25
+EXPIRY_GRACE_SECONDS = 2
+
+
+def resident_expiry(model, expected_count, *, now=None):
+    """Read only resident metadata; never report another model's identity."""
+    now = now or datetime.now(timezone.utc)
+    try:
+        items = pilot.http_json("/api/ps", timeout=3).get("models")
+    except pilot.PilotBlocked:
+        return {"classification": "metadata_unavailable"}
+    if not isinstance(items, list) or not all(isinstance(x, dict) for x in items):
+        return {"classification": "metadata_invalid"}
+    others = [x for x in items if x.get("name") != pilot.MODEL]
+    if len(others) != expected_count:
+        return {"classification": "resident_set_changed", "other_count": len(others)}
+    remaining = []
+    for item in others:
+        value = item.get("expires_at")
+        try:
+            expiry = datetime.fromisoformat(value) if isinstance(value, str) and len(value) <= 64 else None
+            if expiry is None or expiry.tzinfo is None:
+                return {"classification": "expiry_unavailable"}
+            remaining.append(max(0, ceil((expiry - now).total_seconds())))
+        except (ValueError, OverflowError, TypeError):
+            return {"classification": "expiry_unavailable"}
+    if not remaining:
+        return {"classification": "resident_set_changed", "other_count": 0}
+    seconds = max(remaining)
+    delay = seconds + EXPIRY_GRACE_SECONDS
+    return {"classification": "within_budget" if delay <= MAX_EXPIRY_WAIT_SECONDS else "outside_budget",
+            "other_count": len(others), "expiry_seconds": seconds if seconds <= 86400 else None,
+            "expiry_over_24h": seconds > 86400,
+            "same_digest_as_target": any(x.get("digest") == model["digest"] for x in others),
+            "wait_seconds": delay if delay <= MAX_EXPIRY_WAIT_SECONDS else None}
 
 
 def exact_model(result=None, *, wait=False, pause=time.sleep):
@@ -30,8 +65,8 @@ def exact_model(result=None, *, wait=False, pause=time.sleep):
     require(model is not None, "smoke_model_missing")
     evidence = result if result is not None else {}
     history = evidence.setdefault("scheduler_observations", [])
-    attempts = SCHEDULER_ATTEMPTS if wait else 1
-    for index in range(attempts):
+
+    def observe():
         observed = pilot.running_observation(model, timeout=3)
         state = observed.get("state")
         other = observed.get("other_count")
@@ -39,15 +74,29 @@ def exact_model(result=None, *, wait=False, pause=time.sleep):
                        "ollama_ps_timeout", "ollama_ps_unreachable", "ollama_ps_transport_error"}
         history.append({"state": state if state in safe_states else "unverified",
                         "other_count": other if type(other) is int and other >= 0 else None})
-        if state in ("exact", "absent") and type(other) is int and other == 0:
-            return model
-        # Natural expiry or a transient read failure only. No unload, restart or kill.
-        transient = (state in ("exact", "absent") and type(other) is int and other > 0
-                     or state in ("ollama_ps_timeout", "ollama_ps_unreachable",
-                                  "ollama_ps_transport_error"))
-        if not transient or index + 1 == attempts:
-            break
-        pause(SCHEDULER_INTERVAL)
+        return state, other
+
+    def eligible(state, other):
+        return state in ("exact", "absent") and type(other) is int and other == 0
+
+    state, other = observe()
+    if eligible(state, other):
+        return model
+    if wait and state in ("exact", "absent") and type(other) is int and other > 0:
+        expiry = resident_expiry(model, other)
+        evidence["resident_expiry"] = expiry
+        if expiry["classification"] == "within_budget":
+            pause(expiry["wait_seconds"])
+            state, other = observe()
+            if eligible(state, other):
+                evidence["natural_expiry_observed"] = True
+                return model
+            evidence["natural_expiry_observed"] = False
+        elif expiry["classification"] == "resident_set_changed" and expiry.get("other_count") == 0:
+            state, other = observe()
+            if eligible(state, other):
+                evidence["natural_expiry_observed"] = True
+                return model
     raise WindowsStateError("smoke_scheduler_not_exclusive")
 
 
@@ -111,6 +160,8 @@ def execute(phase, result):
                 identity = directory_id(root)
                 verify_marker(root / ("ollama-win-qual-" + QUALIFIED_RUN), private, guard)
                 result["qualified_fixture_readback"] = True
+                if phase == "infer":
+                    require(not present(claim), "smoke_already_consumed")
                 model = exact_model(result, wait=phase == "infer")
                 if phase == "infer":
                     infer_once(root, claim, guard, private, model, result)

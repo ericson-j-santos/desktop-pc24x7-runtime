@@ -103,9 +103,10 @@ class Tests(TestCase):
         result, pauses = {}, []
         samples = [{"state":"absent","other_count":1}, {"state":"exact","other_count":0}]
         with patch.object(m.pilot, "installed_model", return_value={"digest":"a"*64}), \
-             patch.object(m.pilot, "running_observation", side_effect=samples):
+             patch.object(m.pilot, "running_observation", side_effect=samples), \
+             patch.object(m, "resident_expiry", return_value={"classification":"within_budget","wait_seconds":7}):
             self.assertEqual(m.exact_model(result, wait=True, pause=pauses.append)["digest"], "a"*64)
-        self.assertEqual(pauses, [8])
+        self.assertEqual(pauses, [7])
         self.assertEqual(result["scheduler_observations"], samples)
 
     def test_digest_mismatch_never_retries(self):
@@ -128,3 +129,38 @@ class Tests(TestCase):
                              smoke=lambda *_: self.fail("must not generate"))
             self.assertFalse((root/m.MARKER).exists())
             self.assertFalse((root/m.CLAIM_NAME).exists())
+
+    def test_expiry_metadata_is_sanitized_and_bounded(self):
+        from datetime import datetime, timezone, timedelta
+        now = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        model = {"digest":"a"*64}
+        for offset, classification, wait_seconds in [(5,"within_budget",7),(60,"outside_budget",None),(86401,"outside_budget",None)]:
+            item = {"name":"unrelated-private-model","digest":"b"*64,
+                    "expires_at":(now+timedelta(seconds=offset)).isoformat()}
+            with patch.object(m.pilot, "http_json", return_value={"models":[item]}):
+                result = m.resident_expiry(model, 1, now=now)
+            self.assertEqual(result["classification"], classification)
+            self.assertEqual(result["wait_seconds"], wait_seconds)
+            self.assertNotIn(item["name"], str(result))
+            self.assertNotIn(item["digest"], str(result))
+
+    def test_expiry_outside_budget_is_not_polled_or_forced(self):
+        evidence = {}
+        with patch.object(m.pilot, "installed_model", return_value={"digest":"a"*64}), \
+             patch.object(m.pilot, "running_observation", return_value={"state":"absent","other_count":1}) as call, \
+             patch.object(m, "resident_expiry", return_value={"classification":"outside_budget","wait_seconds":None}):
+            with self.assertRaisesRegex(m.WindowsStateError, "smoke_scheduler_not_exclusive"):
+                m.exact_model(evidence, wait=True, pause=lambda *_: self.fail("outside budget"))
+        self.assertEqual(call.call_count, 1)
+        self.assertEqual(evidence["resident_expiry"]["classification"], "outside_budget")
+
+    def test_expired_metadata_does_not_override_actual_residency(self):
+        evidence, waits = {}, []
+        with patch.object(m.pilot, "installed_model", return_value={"digest":"a"*64}), \
+             patch.object(m.pilot, "running_observation", return_value={"state":"absent","other_count":1}) as call, \
+             patch.object(m, "resident_expiry", return_value={"classification":"within_budget","wait_seconds":2}):
+            with self.assertRaisesRegex(m.WindowsStateError, "smoke_scheduler_not_exclusive"):
+                m.exact_model(evidence, wait=True, pause=waits.append)
+        self.assertEqual(call.call_count, 2)
+        self.assertEqual(waits, [2])
+        self.assertFalse(evidence["natural_expiry_observed"])
