@@ -204,5 +204,51 @@ class WindowsGuardDecisionTests(unittest.TestCase):
                     self.run_guard(api)
                 self.assertIn(2,api.closed)
 
+
+class WindowsCreationParentTests(unittest.TestCase):
+    def run_parent(self, api, callback=lambda: None):
+        root = FakePath('C:\\audit', [FakePath('C:\\')])
+        with patch.object(m.os, 'name', 'nt'), patch.object(m.ctypes, 'WinDLL', return_value=api, create=True), patch.object(m, 'ordinary', return_value=SimpleNamespace(st_ino=42)):
+            with m.windows_creation_parent(root) as authority:
+                self.assertIsNone(authority)
+                self.assertNotIn(11, api.closed)
+                callback()
+        self.assertEqual(api.closed, [11, 10, 2])
+
+    def test_read_only_parent_is_not_admitted_as_private_leaf(self):
+        api = FakeWindows()
+        api.security[11] = (api.CURRENT, [(0,0,0x1F01FF,api.CURRENT),(0,0,0x120089,api.OTHER)])
+        self.run_parent(api)
+        strict = FakeWindows()
+        strict.security[11] = api.security[11]
+        with self.assertRaisesRegex(m.ClaimError, "DACL_OTHER_PRINCIPAL_REJECTED"):
+            WindowsGuardDecisionTests().run_guard(strict)
+
+    def test_mutating_parent_is_rejected_before_body(self):
+        for mask in (0x10000,0x40,0x40000,0x80000,0x100,0x2,0x40000000,0x10000000):
+            with self.subTest(mask=mask):
+                api = FakeWindows()
+                api.security[11] = (api.CURRENT, [(0,0,mask,api.OTHER)])
+                with self.assertRaisesRegex(m.ClaimError, "ANCESTOR_MUTATION_GRANT_REJECTED"):
+                    self.run_parent(api, lambda: self.fail("creation must be blocked"))
+                self.assertIn(2, api.closed)
+
+    def test_parent_unknown_owner_null_acl_and_reparse_rejected(self):
+        for owner, entries, attrs in [(999,[(0,0,1,101)],0x10),(101,None,0x10),(101,[(0,0,1,101)],0x410)]:
+            with self.subTest(owner=owner, entries=entries, attrs=attrs):
+                api = FakeWindows()
+                api.security[11] = (owner, entries)
+                api.attributes = attrs
+                with self.assertRaises(m.ClaimError):
+                    self.run_parent(api, lambda: self.fail("creation must be blocked"))
+
+    def test_parent_security_is_rechecked_before_release(self):
+        api = FakeWindows()
+        def drift():
+            api.security[11] = (api.CURRENT, [(0,0,0x10000,api.OTHER)])
+        with self.assertRaisesRegex(m.ClaimError, "ANCESTOR_MUTATION_GRANT_REJECTED"):
+            self.run_parent(api, drift)
+        self.assertEqual(api.closed, [11, 10, 2])
+
 if __name__ == '__main__':
     unittest.main()

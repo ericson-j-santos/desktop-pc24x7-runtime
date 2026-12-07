@@ -40,7 +40,7 @@ def ordinary(path, directory):
     return info
 
 @contextmanager
-def windows_private_root(root):
+def _windows_path_guard(root, *, creation_parent=False):
     """Pin ancestors without FILE_SHARE_DELETE; verify root DACL and owner.
 
     Same-identity untrusted processes are outside this boundary and prohibited.
@@ -132,7 +132,15 @@ def windows_private_root(root):
             descriptor = ctypes.c_void_p()
         for ancestor_handle in handles[:-1]:
             verify_security(ancestor_handle, strict=False)
-        verify_security(handles[-1])
+        verify_security(handles[-1], strict=not creation_parent)
+        if creation_parent:
+            # Parent is an ancestor, never an admitted reservation root.
+            # Hold every original handle across create-only work and revalidate.
+            yield None
+            for security_handle in handles:
+                verify_security(security_handle, strict=False)
+            ordinary(root, True)
+            return
         def verify_open_file(fd):
             import msvcrt
             verify_security(msvcrt.get_osfhandle(fd))
@@ -147,6 +155,20 @@ def windows_private_root(root):
             kernel.CloseHandle(token)
         if installer.value:
             kernel.LocalFree(installer)
+
+@contextmanager
+def windows_private_root(root):
+    """Unchanged strict root/file contract for every reservation and claim."""
+    with _windows_path_guard(root) as verify:
+        yield verify
+
+
+@contextmanager
+def windows_creation_parent(parent):
+    """Pin and qualify an ancestor only; does not authorize file reservations."""
+    with _windows_path_guard(parent, creation_parent=True):
+        yield None
+
 
 def claim(root, metadata, guard=windows_private_root):
     validate_metadata(metadata)

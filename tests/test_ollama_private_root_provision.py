@@ -20,6 +20,10 @@ class Tests(unittest.TestCase):
     def guard(self, root):
         yield lambda fd: None
 
+    @contextmanager
+    def parent_guard(self, root):
+        yield None
+
     def test_create_then_replay(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / p.ROOT_NAME
@@ -66,7 +70,7 @@ class Tests(unittest.TestCase):
             root = Path(tmp)
             with self.assertRaisesRegex(p.WindowsStateError, "denied"):
                 p.execute(root, "123", "provision", Private(), deny, root, {},
-                          create=lambda *a: self.fail("must not create"))
+                          create=lambda *a: self.fail("must not create"), parent_guard=deny)
             self.assertEqual(list(root.iterdir()), [])
 
     def test_full_protocol_and_readback(self):
@@ -86,13 +90,15 @@ class Tests(unittest.TestCase):
             with patch.dict(os.environ, {"REQSYS_OLLAMA_ADMISSION_STATE_DIR": ""}), \
                  patch.object(p, "security_text", return_value="fixture"):
                 first = {}
-                p.execute(parent, "123", "provision", Private(), self.guard, parent, first, create, qualification)
+                p.execute(parent, "123", "provision", Private(), self.guard, parent, first, create, qualification, parent_guard=self.parent_guard)
                 second = {}
                 p.execute(parent, "123", "readback", Private(), self.guard, parent, second, create,
-                          lambda *a: self.fail("qualification replay not allowed"))
+                          lambda *a: self.fail("qualification replay not allowed"), parent_guard=self.parent_guard)
             self.assertEqual(len(calls), 2)
             self.assertTrue(first["root_replay_verified"] and first["shared_acl_unchanged"] and second["ok"])
             self.assertTrue(second["fixture_marker_readback"])
+            self.assertTrue(first["creation_parent_verified"] and second["creation_parent_verified"])
+            self.assertTrue(first["root_creation_api_succeeded"] and first["fixture_creation_api_succeeded"])
             self.assertEqual(list(shared.iterdir()), [])
 
     def test_readback_missing_root_never_creates(self):
@@ -103,7 +109,7 @@ class Tests(unittest.TestCase):
                  patch.object(p, "security_text", return_value="fixture"), \
                  self.assertRaisesRegex(p.WindowsStateError, "root_missing"):
                 p.execute(parent, "123", "readback", Private(), self.guard, parent, {},
-                          create=lambda *a: self.fail("readback must not create"))
+                          create=lambda *a: self.fail("readback must not create"), parent_guard=self.parent_guard)
 
     def test_unknown_reason_not_leaked(self):
         self.assertEqual(p.safe_reason(p.WindowsStateError("private arbitrary detail")), "provision_unclassified")

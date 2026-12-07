@@ -12,11 +12,11 @@ import register_reqsys_dev_owner_actions as registry
 from apply_owner_risk3_file_acl_repair import security_text
 from qualify_windows_reservation import qualify
 from reqsys_ollama_gateway.windows_reservation import (
-    MARKER, GUARD_SHA256, WindowsStateError, _GUARD_REASON_CODES, _identity, verified_guard,
+    MARKER, GUARD_SHA256, WindowsStateError, _GUARD_REASON_CODES, _identity, verified_guard, verified_creation_parent, CREATION_PARENT_SHA256,
 )
 
 ROOT_NAME = "OllamaReservationDev"
-PRIOR_RUN = "47732267521"
+PRIOR_RUN = "47734668653"
 
 
 def require(ok, reason):
@@ -101,12 +101,19 @@ def verify_marker(fixture, private, guard):
 
 
 def execute(parent, run_id, phase, private, guard, source, receipt,
-            create=create_private_directory, qualification=qualify):
+            create=create_private_directory, qualification=qualify, *, parent_guard):
     root = parent / ROOT_NAME
     shared = parent / "CommandGateway"
     fixture = root / ("ollama-win-qual-" + run_id)
+    original_create = create
+    def create(path, descriptor):
+        original_create(path, descriptor)
+        receipt["root_creation_api_succeeded" if path == root else "fixture_creation_api_succeeded"] = True
+
     receipt["stage"] = "parent"
-    with guard(parent):
+    with parent_guard(parent) as authority:
+        require(authority is None, "creation_parent_file_authority_rejected")
+        receipt["creation_parent_verified"] = True
         original = snapshot_shared(shared, private)
         try:
             receipt["stage"] = "scope"
@@ -170,7 +177,7 @@ def safe_reason(exc):
         "windows_reservation_release_unverified", "lock_negative_failed", "release_not_verified",
         "crash_persistence_not_verified", "crash_negative_failed", "reservation_missing",
         "fixture_root_must_be_empty", "windows_guard_source_invalid", "windows_guard_source_mismatch",
-        "request_rejected"
+        "request_rejected", "creation_parent_file_authority_rejected"
     }
     stable.update(f"windows_state_security_unverified:{phase}:{code}"
                   for phase in ("file", "root_or_ancestor")
@@ -183,6 +190,8 @@ def safe_reason(exc):
 def main():
     receipt = {"ok": False, "prior_run": PRIOR_RUN, "guard_sha256": GUARD_SHA256,
                "stage": "admission", "root_creation_attempted": False, "root_created": False,
+               "creation_parent_verified": False, "creation_parent_sha256": CREATION_PARENT_SHA256,
+               "root_creation_api_succeeded": False, "fixture_creation_api_succeeded": False,
                "fixture_created": False, "shared_acl_unchanged": None,
                "existing_acl_changes_performed": False, "privilege_elevation_performed": False,
                "inference_calls": 0, "inference_authorized_by_this_receipt": False,
@@ -197,7 +206,8 @@ def main():
         parent = Path(os.environ["LOCALAPPDATA"]) / "ReqSys"
         source = Path(__file__).resolve().parent / "desktop_gitlab_capacity_claim.py"
         execute(parent, os.environ["GITHUB_RUN_ID"], phase, registry.WindowsPrivateFiles(),
-                verified_guard(source), source, receipt)
+                verified_guard(source), source, receipt,
+                parent_guard=verified_creation_parent(source))
     except Exception as exc:
         receipt["ok"] = False
         receipt["reason"] = safe_reason(exc)

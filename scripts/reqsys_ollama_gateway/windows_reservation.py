@@ -88,6 +88,44 @@ def verified_guard(source: Path):
         raise WindowsStateError("windows_guard_source_invalid") from None
 
 
+# V8 ancestor-only capability. Strict reservation verification continues to load
+# the immutable original guard above, not this additional entry point.
+CREATION_PARENT_BLOB = "89543bde77c8e24d6868c375754b1e936f723bc6"
+CREATION_PARENT_SHA256 = "850489aee7612695835ef3cddbb473da1e9fcc0cca30c1983630284dd9565e59"
+
+
+def verified_creation_parent(source: Path):
+    """Load the exact reviewed ancestor-only capability, with no file authority."""
+    try:
+        repo = Path(__file__).resolve().parents[2]
+        if source != repo / "scripts" / "desktop_gitlab_capacity_claim.py":
+            raise WindowsStateError("windows_guard_source_invalid")
+        raw = subprocess.check_output(
+            ["git", "-C", str(repo), "cat-file", "blob", CREATION_PARENT_BLOB], timeout=10,
+        )
+        if len(raw) > 65536 or hashlib.sha256(raw).hexdigest() != CREATION_PARENT_SHA256:
+            raise WindowsStateError("windows_guard_source_mismatch")
+        module = ModuleType("_reqsys_verified_creation_parent")
+        module.__file__ = str(source)
+        exec(compile(raw, str(source), "exec"), module.__dict__)
+        capability = module.windows_creation_parent
+        if not callable(capability):
+            raise WindowsStateError("windows_guard_source_invalid")
+    except (OSError, AttributeError, ValueError, SyntaxError, subprocess.SubprocessError):
+        raise WindowsStateError("windows_guard_source_invalid") from None
+
+    @contextmanager
+    def guarded(parent):
+        try:
+            with capability(parent) as authority:
+                if authority is not None:
+                    raise WindowsStateError("creation_parent_file_authority_rejected")
+                yield None
+        except module.ClaimError as error:
+            raise _guard_failure(error, "root_or_ancestor") from None
+    return guarded
+
+
 def _identity(info):
     if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not info.st_ino
             or getattr(info, "st_file_attributes", 0) & 0x400):
