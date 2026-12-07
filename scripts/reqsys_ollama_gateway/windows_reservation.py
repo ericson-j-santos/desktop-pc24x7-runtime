@@ -27,6 +27,29 @@ class WindowsStateError(RuntimeError):
     pass
 
 
+# Fixed, non-sensitive ClaimError codes from canonical guard blob 1d32f565.
+# Never forward arbitrary exception messages, paths, SIDs or ACL descriptors.
+_GUARD_REASON_CODES = frozenset({
+    "REPARSE_REJECTED", "FILE_TYPE_REJECTED", "HARDLINK_REJECTED",
+    "LOCAL_WINDOWS_ROOT_REQUIRED", "FIXED_LOCAL_VOLUME_REQUIRED",
+    "SUPPORTED_PERSISTENT_FILESYSTEM_REQUIRED", "TOKEN_IDENTITY_UNAVAILABLE",
+    "TOKEN_IDENTITY_INVALID", "OS_TRUST_SID_UNAVAILABLE",
+    "AUDIT_DIRECTORY_HANDLE_UNAVAILABLE", "DIRECTORY_HANDLE_INFO_UNAVAILABLE",
+    "DIRECTORY_HANDLE_IDENTITY_REJECTED", "AUDIT_SECURITY_UNAVAILABLE",
+    "AUDIT_OWNER_REJECTED", "NULL_DACL_REJECTED", "DACL_INVALID",
+    "DACL_ACE_UNAVAILABLE", "DACL_ACE_UNSUPPORTED",
+    "DACL_OTHER_PRINCIPAL_REJECTED", "ANCESTOR_MUTATION_GRANT_REJECTED",
+    "DACL_CURRENT_IDENTITY_REQUIRED",
+})
+
+
+def _guard_failure(error, phase):
+    code = error.args[0] if len(error.args) == 1 else None
+    if type(code) is not str or code not in _GUARD_REASON_CODES:
+        code = "UNCLASSIFIED"
+    return WindowsStateError(f"windows_state_security_unverified:{phase}:{code}")
+
+
 def verified_guard(source: Path):
     """Load only the reviewed canonical module, not configurable executable code."""
     try:
@@ -55,11 +78,11 @@ def verified_guard(source: Path):
                     def checked(fd):
                         try:
                             verify(fd)
-                        except module.ClaimError:
-                            raise WindowsStateError("windows_state_security_unverified") from None
+                        except module.ClaimError as error:
+                            raise _guard_failure(error, "file") from None
                     yield checked
-            except module.ClaimError:
-                raise WindowsStateError("windows_state_security_unverified") from None
+            except module.ClaimError as error:
+                raise _guard_failure(error, "root_or_ancestor") from None
         return guarded
     except (OSError, AttributeError, ValueError, SyntaxError, subprocess.SubprocessError):
         raise WindowsStateError("windows_guard_source_invalid") from None
