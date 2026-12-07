@@ -92,28 +92,28 @@ jobs:
             // Fixed recovery route; normal draft admission remains unchanged.
             async function recoveryGate(github,context,env,phase,hostname){
              const owner="ericson-j-santos",repo="desktop-pc24x7-runtime",branch="recovery/ollama-timeout-prevalidation-47708622531";
-             const base="1ae2773bea5ffc8dba603d8ae3c07137ce345017",rules="58dcd4200f412a866278027ba9e433439a03f3b3",previous="6fd75bc2dda840caffd1b047c8cd08b57e58e768",prior=[{id:47721714365,sha:"b45c4eb63c62747079911a774542857492f0bcaf"},{id:47723158167,sha:"d4fa0bc4730fc528abab837248db1e561095859b"},{id:47726996235,sha:previous}];
+             const base="1ae2773bea5ffc8dba603d8ae3c07137ce345017",rules="58dcd4200f412a866278027ba9e433439a03f3b3",previous="b5f4321f903c8ce4777e548eb7ad41bff6c53eb1",prior=[{id:47721714365,sha:"b45c4eb63c62747079911a774542857492f0bcaf"},{id:47723158167,sha:"d4fa0bc4730fc528abab837248db1e561095859b"},{id:47726996235,sha:"6fd75bc2dda840caffd1b047c8cd08b57e58e768"},{id:47728011814,sha:previous}];
              const reject=()=>{throw Error("TODO39_WINDOWS_EOL_ADMISSION_REJECTED")};
              const head=context.sha,inputs=context.payload.inputs||{},id=String(inputs.recovery_approval_comment_id||"");
-             if(context.eventName!=="workflow_dispatch"||context.actor!==owner||env.GITHUB_TRIGGERING_ACTOR!==owner||env.GITHUB_RUN_ATTEMPT!=="1"||context.repo.owner!==owner||context.repo.repo!==repo||context.ref!=="refs/heads/"+branch||inputs.mode!=="inventory"||inputs.candidate_sha!==head||head===previous||!/^[0-9a-f]{40}$/.test(head)||!/^[1-9][0-9]{0,14}$/.test(id)||[7467818120,7468037209,7468577327].includes(Number(id))||context.payload.repository?.id!==1383805412||context.payload.sender?.id!==60470500)reject();
+             if(context.eventName!=="workflow_dispatch"||context.actor!==owner||env.GITHUB_TRIGGERING_ACTOR!==owner||env.GITHUB_RUN_ATTEMPT!=="1"||context.repo.owner!==owner||context.repo.repo!==repo||context.ref!=="refs/heads/"+branch||inputs.mode!=="inventory"||inputs.candidate_sha!==head||head===previous||!/^[0-9a-f]{40}$/.test(head)||!/^[1-9][0-9]{0,14}$/.test(id)||[7467818120,7468037209,7468577327,7468710456].includes(Number(id))||context.payload.repository?.id!==1383805412||context.payload.sender?.id!==60470500)reject();
              if(!["hosted","physical"].includes(phase)||phase==="physical"&&(env.RUNNER_NAME!=="DESKTOP-PDQK954-runtime"||String(hostname).toUpperCase()!=="DESKTOP-PDQK954"))reject();
              const args={owner,repo};
              const [main,rule,ref,issue,approval,commit,gateway]=await Promise.all([github.rest.repos.getBranch({...args,branch:"main"}),github.rest.repos.getBranch({owner,repo:"chatgpt-operational-rules",branch:"main"}),github.rest.repos.getBranch({...args,branch}),github.rest.issues.get({...args,issue_number:31}),github.rest.issues.getComment({...args,comment_id:Number(id)}),github.rest.repos.getCommit({...args,ref:head}),github.rest.repos.getBranch({owner,repo:"reqsys-ollama-local-gateway",branch:"main"})]);
              const a=approval.data,b=commit.data;
-             if(main.data.commit.sha!==base||rule.data.commit.sha!==rules||gateway.data.commit.sha!=="daf11dd4063ba6299ffba5662c96f13c7015ba84"||ref.data.commit.sha!==head||ref.data.protected!==false||issue.data.state!=="open"||issue.data.locked||issue.data.pull_request||a.id!==Number(id)||a.user?.id!==60470500||a.user?.login!==owner||a.author_association!=="OWNER"||a.created_at!==a.updated_at||a.issue_url!==`https://api.github.com/repos/${owner}/${repo}/issues/31`||a.body!==`TODO39_WINDOWS_EOL_V4 ${head}\nSomente fixture Windows isolada; zero inferencias; sem alteracao de ACL, instalacao, merge ou deploy.`||b.sha!==head||b.parents?.length!==1||b.parents[0].sha!==previous)reject();
-             const expected={".github/workflows/ollama-cpu-pilot-dev.yml":"modified",".gitattributes":"modified"};
+             if(main.data.commit.sha!==base||rule.data.commit.sha!==rules||gateway.data.commit.sha!=="daf11dd4063ba6299ffba5662c96f13c7015ba84"||ref.data.commit.sha!==head||ref.data.protected!==false||issue.data.state!=="open"||issue.data.locked||issue.data.pull_request||a.id!==Number(id)||a.user?.id!==60470500||a.user?.login!==owner||a.author_association!=="OWNER"||a.created_at!==a.updated_at||a.issue_url!==`https://api.github.com/repos/${owner}/${repo}/issues/31`||a.body!==`TODO39_WINDOWS_BLOB_V5 ${head}\nSomente fixture Windows isolada; zero inferencias; sem alteracao de ACL, instalacao, merge ou deploy.`||b.sha!==head||b.parents?.length!==1||b.parents[0].sha!==previous)reject();
+             const expected={".github/workflows/ollama-cpu-pilot-dev.yml":"modified","scripts/reqsys_ollama_gateway/windows_reservation.py":"modified"};
              const files=b.files||[];
              if(files.length!==2||new Set(files.map(x=>x.filename)).size!==2||files.some(x=>expected[x.filename]!==x.status))reject();
              if(phase==="hosted"){
                let seen;
                for(let i=0;i<3;i++){
                  seen=(await github.rest.actions.listWorkflowRuns({...args,workflow_id:"ollama-cpu-pilot-dev.yml",branch,event:"workflow_dispatch",per_page:100})).data;
-                 if(seen.total_count>4)reject();
-                 if(seen.total_count===4)break;
+                 if(seen.total_count>5)reject();
+                 if(seen.total_count===5)break;
                  if(i<2)await new Promise(resolve=>setTimeout(resolve,750));
                }
                const runs=seen?.workflow_runs||[];
-               if(seen?.total_count!==4||runs.length!==4)reject();
+               if(seen?.total_count!==5||runs.length!==5)reject();
                for(const p of prior){const matches=runs.filter(x=>x.id===p.id);if(matches.length!==1||matches[0].head_sha!==p.sha||matches[0].actor?.id!==60470500||matches[0].status!=="completed"||matches[0].conclusion!=="failure"||matches[0].run_attempt!==1)reject()}
                const current=runs.filter(x=>x.id===context.runId);
                if(current.length!==1||current[0].head_sha!==head||current[0].actor?.id!==60470500||current[0].run_attempt!==1||current[0].event!=="workflow_dispatch"||current[0].head_branch!==branch)reject();
@@ -316,6 +316,36 @@ jobs:
           printf '%s  %s\n' cd868f7bae86d46ea2f4d656eeab09982630c2dfdc7efcc91344d657891aceb2 scripts/desktop_gitlab_capacity_claim.py | sha256sum --check
           test "$(git hash-object --no-filters scripts/desktop_gitlab_capacity_claim.py)" = 1d32f565481ad000a8e5d4b282b5972414249114
           python -m py_compile scripts/qualify_ollama_reservation_fixture.py scripts/qualify_windows_reservation.py scripts/reqsys_ollama_gateway/windows_reservation.py
+          python - <<'PY'
+          import sys
+          from pathlib import Path
+          from unittest.mock import patch
+          sys.path.insert(0, str(Path("scripts").resolve()))
+          from reqsys_ollama_gateway import windows_reservation as m
+          source = Path("scripts/desktop_gitlab_capacity_claim.py").resolve()
+          original = source.read_bytes()
+          try:
+              assert callable(m.verified_guard(source))
+              source.write_bytes(b"raise AssertionError('worktree must never execute')\n")
+              assert callable(m.verified_guard(source))
+              with patch.object(m, "GUARD_SHA256", "0" * 64):
+                  try:
+                      m.verified_guard(source)
+                  except m.WindowsStateError as exc:
+                      assert str(exc) == "windows_guard_source_mismatch"
+                  else:
+                      raise AssertionError("bad digest accepted")
+              with patch.object(m.subprocess, "check_output", side_effect=OSError):
+                  try:
+                      m.verified_guard(source)
+                  except m.WindowsStateError as exc:
+                      assert str(exc) == "windows_guard_source_invalid"
+                  else:
+                      raise AssertionError("missing Git object accepted")
+          finally:
+              source.write_bytes(original)
+          print("CANONICAL_BLOB_LOADER_4_CONTROLS_OK")
+          PY
           set +e
           python scripts/qualify_ollama_reservation_fixture.py "$GITHUB_RUN_ID" > windows-negative.json
           rc=$?
@@ -390,28 +420,28 @@ jobs:
             // Re-admit exactly the approved one-shot recovery on the physical runner.
             async function recoveryGate(github,context,env,phase,hostname){
              const owner="ericson-j-santos",repo="desktop-pc24x7-runtime",branch="recovery/ollama-timeout-prevalidation-47708622531";
-             const base="1ae2773bea5ffc8dba603d8ae3c07137ce345017",rules="58dcd4200f412a866278027ba9e433439a03f3b3",previous="6fd75bc2dda840caffd1b047c8cd08b57e58e768",prior=[{id:47721714365,sha:"b45c4eb63c62747079911a774542857492f0bcaf"},{id:47723158167,sha:"d4fa0bc4730fc528abab837248db1e561095859b"},{id:47726996235,sha:previous}];
+             const base="1ae2773bea5ffc8dba603d8ae3c07137ce345017",rules="58dcd4200f412a866278027ba9e433439a03f3b3",previous="b5f4321f903c8ce4777e548eb7ad41bff6c53eb1",prior=[{id:47721714365,sha:"b45c4eb63c62747079911a774542857492f0bcaf"},{id:47723158167,sha:"d4fa0bc4730fc528abab837248db1e561095859b"},{id:47726996235,sha:"6fd75bc2dda840caffd1b047c8cd08b57e58e768"},{id:47728011814,sha:previous}];
              const reject=()=>{throw Error("TODO39_WINDOWS_EOL_ADMISSION_REJECTED")};
              const head=context.sha,inputs=context.payload.inputs||{},id=String(inputs.recovery_approval_comment_id||"");
-             if(context.eventName!=="workflow_dispatch"||context.actor!==owner||env.GITHUB_TRIGGERING_ACTOR!==owner||env.GITHUB_RUN_ATTEMPT!=="1"||context.repo.owner!==owner||context.repo.repo!==repo||context.ref!=="refs/heads/"+branch||inputs.mode!=="inventory"||inputs.candidate_sha!==head||head===previous||!/^[0-9a-f]{40}$/.test(head)||!/^[1-9][0-9]{0,14}$/.test(id)||[7467818120,7468037209,7468577327].includes(Number(id))||context.payload.repository?.id!==1383805412||context.payload.sender?.id!==60470500)reject();
+             if(context.eventName!=="workflow_dispatch"||context.actor!==owner||env.GITHUB_TRIGGERING_ACTOR!==owner||env.GITHUB_RUN_ATTEMPT!=="1"||context.repo.owner!==owner||context.repo.repo!==repo||context.ref!=="refs/heads/"+branch||inputs.mode!=="inventory"||inputs.candidate_sha!==head||head===previous||!/^[0-9a-f]{40}$/.test(head)||!/^[1-9][0-9]{0,14}$/.test(id)||[7467818120,7468037209,7468577327,7468710456].includes(Number(id))||context.payload.repository?.id!==1383805412||context.payload.sender?.id!==60470500)reject();
              if(!["hosted","physical"].includes(phase)||phase==="physical"&&(env.RUNNER_NAME!=="DESKTOP-PDQK954-runtime"||String(hostname).toUpperCase()!=="DESKTOP-PDQK954"))reject();
              const args={owner,repo};
              const [main,rule,ref,issue,approval,commit,gateway]=await Promise.all([github.rest.repos.getBranch({...args,branch:"main"}),github.rest.repos.getBranch({owner,repo:"chatgpt-operational-rules",branch:"main"}),github.rest.repos.getBranch({...args,branch}),github.rest.issues.get({...args,issue_number:31}),github.rest.issues.getComment({...args,comment_id:Number(id)}),github.rest.repos.getCommit({...args,ref:head}),github.rest.repos.getBranch({owner,repo:"reqsys-ollama-local-gateway",branch:"main"})]);
              const a=approval.data,b=commit.data;
-             if(main.data.commit.sha!==base||rule.data.commit.sha!==rules||gateway.data.commit.sha!=="daf11dd4063ba6299ffba5662c96f13c7015ba84"||ref.data.commit.sha!==head||ref.data.protected!==false||issue.data.state!=="open"||issue.data.locked||issue.data.pull_request||a.id!==Number(id)||a.user?.id!==60470500||a.user?.login!==owner||a.author_association!=="OWNER"||a.created_at!==a.updated_at||a.issue_url!==`https://api.github.com/repos/${owner}/${repo}/issues/31`||a.body!==`TODO39_WINDOWS_EOL_V4 ${head}\nSomente fixture Windows isolada; zero inferencias; sem alteracao de ACL, instalacao, merge ou deploy.`||b.sha!==head||b.parents?.length!==1||b.parents[0].sha!==previous)reject();
-             const expected={".github/workflows/ollama-cpu-pilot-dev.yml":"modified",".gitattributes":"modified"};
+             if(main.data.commit.sha!==base||rule.data.commit.sha!==rules||gateway.data.commit.sha!=="daf11dd4063ba6299ffba5662c96f13c7015ba84"||ref.data.commit.sha!==head||ref.data.protected!==false||issue.data.state!=="open"||issue.data.locked||issue.data.pull_request||a.id!==Number(id)||a.user?.id!==60470500||a.user?.login!==owner||a.author_association!=="OWNER"||a.created_at!==a.updated_at||a.issue_url!==`https://api.github.com/repos/${owner}/${repo}/issues/31`||a.body!==`TODO39_WINDOWS_BLOB_V5 ${head}\nSomente fixture Windows isolada; zero inferencias; sem alteracao de ACL, instalacao, merge ou deploy.`||b.sha!==head||b.parents?.length!==1||b.parents[0].sha!==previous)reject();
+             const expected={".github/workflows/ollama-cpu-pilot-dev.yml":"modified","scripts/reqsys_ollama_gateway/windows_reservation.py":"modified"};
              const files=b.files||[];
              if(files.length!==2||new Set(files.map(x=>x.filename)).size!==2||files.some(x=>expected[x.filename]!==x.status))reject();
              if(phase==="hosted"){
                let seen;
                for(let i=0;i<3;i++){
                  seen=(await github.rest.actions.listWorkflowRuns({...args,workflow_id:"ollama-cpu-pilot-dev.yml",branch,event:"workflow_dispatch",per_page:100})).data;
-                 if(seen.total_count>4)reject();
-                 if(seen.total_count===4)break;
+                 if(seen.total_count>5)reject();
+                 if(seen.total_count===5)break;
                  if(i<2)await new Promise(resolve=>setTimeout(resolve,750));
                }
                const runs=seen?.workflow_runs||[];
-               if(seen?.total_count!==4||runs.length!==4)reject();
+               if(seen?.total_count!==5||runs.length!==5)reject();
                for(const p of prior){const matches=runs.filter(x=>x.id===p.id);if(matches.length!==1||matches[0].head_sha!==p.sha||matches[0].actor?.id!==60470500||matches[0].status!=="completed"||matches[0].conclusion!=="failure"||matches[0].run_attempt!==1)reject()}
                const current=runs.filter(x=>x.id===context.runId);
                if(current.length!==1||current[0].head_sha!==head||current[0].actor?.id!==60470500||current[0].run_attempt!==1||current[0].event!=="workflow_dispatch"||current[0].head_branch!==branch)reject();

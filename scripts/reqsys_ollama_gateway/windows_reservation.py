@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
+import subprocess
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import ModuleType
@@ -31,8 +32,17 @@ def verified_guard(source: Path):
     try:
         if not source.is_absolute() or source.name != "desktop_gitlab_capacity_claim.py":
             raise WindowsStateError("windows_guard_source_invalid")
-        with source.open("rb") as stream:
-            raw = stream.read(65537)
+        # The physical checkout has twice failed byte-integrity verification,
+        # even when its Git object passed. Load only the pinned Git blob.
+        # Never normalize, execute or substitute the materialized worktree file.
+        repo = Path(__file__).resolve().parents[2]
+        if source != repo / "scripts" / "desktop_gitlab_capacity_claim.py":
+            raise WindowsStateError("windows_guard_source_invalid")
+        raw = subprocess.check_output(
+            ["git", "-C", str(repo), "cat-file", "blob",
+             "1d32f565481ad000a8e5d4b282b5972414249114"],
+            timeout=10,
+        )
         if len(raw) > 65536 or hashlib.sha256(raw).hexdigest() != GUARD_SHA256:
             raise WindowsStateError("windows_guard_source_mismatch")
         module = ModuleType("_reqsys_verified_runtime_guard")
@@ -51,7 +61,7 @@ def verified_guard(source: Path):
             except module.ClaimError:
                 raise WindowsStateError("windows_state_security_unverified") from None
         return guarded
-    except (OSError, AttributeError, ValueError, SyntaxError):
+    except (OSError, AttributeError, ValueError, SyntaxError, subprocess.SubprocessError):
         raise WindowsStateError("windows_guard_source_invalid") from None
 
 
