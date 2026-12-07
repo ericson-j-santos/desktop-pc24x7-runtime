@@ -111,6 +111,17 @@ class Tests(unittest.TestCase):
                 p.execute(parent, "123", "readback", Private(), self.guard, parent, {},
                           create=lambda *a: self.fail("readback must not create"), parent_guard=self.parent_guard)
 
+    def test_existing_root_required_never_recreates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            (parent / "CommandGateway").mkdir()
+            with patch.dict(os.environ, {"REQSYS_OLLAMA_ADMISSION_STATE_DIR": ""}), \
+                 patch.object(p, "security_text", return_value="fixture"), \
+                 self.assertRaisesRegex(p.WindowsStateError, "prior_private_root_missing"):
+                p.execute(parent, "123", "provision", Private(), self.guard, parent,
+                          {"require_existing_root": True},
+                          create=lambda *a: self.fail("must not recreate root"), parent_guard=self.parent_guard)
+
     def test_unknown_reason_not_leaked(self):
         self.assertEqual(p.safe_reason(p.WindowsStateError("private arbitrary detail")), "provision_unclassified")
 

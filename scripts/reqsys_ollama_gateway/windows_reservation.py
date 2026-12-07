@@ -133,6 +133,53 @@ def _identity(info):
     return info.st_dev, info.st_ino
 
 
+def _create_reservation_fd(path: Path):
+    """Create a new marker with the current user's owner and protected DACL.
+    
+    Never open an existing marker, edit its security, or change token privileges.
+    The caller already holds the canonical strict directory guard.
+    """
+    if os.name != "nt" or path.name != MARKER or not path.is_absolute():
+        raise WindowsStateError("windows_reservation_creation_scope_rejected")
+    import ctypes
+    from ctypes import wintypes
+    import msvcrt
+    from register_reqsys_dev_owner_actions import WindowsPrivateFiles
+    private = WindowsPrivateFiles()
+    pointer = ctypes.c_void_p
+    class SecurityAttributes(ctypes.Structure):
+        _fields_ = [("length", wintypes.DWORD), ("descriptor", pointer),
+                    ("inherit_handle", wintypes.BOOL)]
+    kernel = private.kernel
+    kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                  ctypes.POINTER(SecurityAttributes), wintypes.DWORD,
+                                  wintypes.DWORD, wintypes.HANDLE]
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    descriptor = pointer()
+    handle = None
+    invalid = ctypes.c_void_p(-1).value
+    try:
+        # Existing, reviewed current-user/SYSTEM descriptor. Owner is explicit.
+        if not private.adv.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                private.sddl, 1, ctypes.byref(descriptor), None):
+            raise WindowsStateError("windows_reservation_descriptor_failed")
+        attrs = SecurityAttributes(ctypes.sizeof(SecurityAttributes), descriptor, False)
+        handle = kernel.CreateFileW(str(path), 0xC0020000, 3, ctypes.byref(attrs), 1, 0x80, None)
+        if handle is None or handle == invalid:
+            error = ctypes.get_last_error()
+            if error in (80, 183):
+                raise FileExistsError("reservation_exists")
+            raise WindowsStateError("windows_reservation_create_failed")
+        fd = msvcrt.open_osfhandle(handle, os.O_RDWR | getattr(os, "O_BINARY", 0))
+        handle = None  # descriptor owns the handle now
+        return fd
+    finally:
+        if handle is not None and handle != invalid:
+            kernel.CloseHandle(handle)
+        if descriptor.value:
+            kernel.LocalFree(descriptor)
+
+
 class WindowsReservation:
     def __init__(self, root: Path, guard):
         self.root = root
@@ -163,9 +210,8 @@ class WindowsReservation:
             self._verify = self._stack.enter_context(self.guard(self.root))
             if not callable(self._verify):
                 raise WindowsStateError("windows_reservation_verifier_required")
-            flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
             try:
-                fd = os.open(self.marker, flags, 0o600)
+                fd = _create_reservation_fd(self.marker)
             except FileExistsError:
                 raise WindowsStateError("inference_capacity_reserved_or_uncertain") from None
             self._stream = self._stack.enter_context(os.fdopen(fd, "w+b"))

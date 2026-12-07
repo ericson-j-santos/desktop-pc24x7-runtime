@@ -62,5 +62,58 @@ def windows_private_root(root):
             with self.assertRaisesRegex(m.WindowsStateError, '^windows_guard_source_invalid$'):
                 m.verified_guard(SOURCE)
 
+
+class ReservationCreationTests(unittest.TestCase):
+    def test_non_windows_or_arbitrary_target_rejected(self):
+        for name in ("other", m.MARKER):
+            with patch.object(m.os, "name", "posix"):
+                with self.assertRaisesRegex(m.WindowsStateError, "creation_scope_rejected"):
+                    m._create_reservation_fd(ROOT / name)
+
+    def test_failed_security_keeps_new_marker_and_never_overwrites(self):
+        import tempfile
+        import os
+        from contextlib import contextmanager
+        @contextmanager
+        def guard(root):
+            def deny(fd):
+                raise m.WindowsStateError("windows_state_security_unverified:file:AUDIT_OWNER_REJECTED")
+            yield deny
+        def create(path):
+            return os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(m, "_create_reservation_fd", side_effect=create) as creator:
+                with self.assertRaisesRegex(m.WindowsStateError, "AUDIT_OWNER_REJECTED"):
+                    with m.WindowsReservation(root, guard):
+                        self.fail("unverified marker must never enter")
+                self.assertTrue((root / m.MARKER).exists())
+                with self.assertRaisesRegex(m.WindowsStateError, "reserved_or_uncertain"):
+                    with m.WindowsReservation(root, guard):
+                        self.fail("existing marker must never enter")
+                self.assertEqual(creator.call_count, 2)
+                self.assertEqual((root / m.MARKER).read_bytes(), b"")
+
+    def test_portable_exclusive_and_release_using_injected_creator(self):
+        import tempfile
+        import os
+        from contextlib import contextmanager
+        @contextmanager
+        def guard(root):
+            yield lambda fd: None
+        def create(path):
+            return os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(m, "_create_reservation_fd", side_effect=create):
+                with m.WindowsReservation(root, guard):
+                    with self.assertRaisesRegex(m.WindowsStateError, "reserved_or_uncertain"):
+                        with m.WindowsReservation(root, guard):
+                            self.fail("duplicate")
+                self.assertFalse((root / m.MARKER).exists())
+                with m.WindowsReservation(root, guard) as lease:
+                    lease.uncertain = True
+                self.assertTrue((root / m.MARKER).is_file())
+
 if __name__ == '__main__':
     unittest.main()

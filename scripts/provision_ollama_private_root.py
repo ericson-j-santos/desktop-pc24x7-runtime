@@ -16,7 +16,7 @@ from reqsys_ollama_gateway.windows_reservation import (
 )
 
 ROOT_NAME = "OllamaReservationDev"
-PRIOR_RUN = "47734668653"
+PRIOR_RUN = "47748845516"
 
 
 def require(ok, reason):
@@ -128,7 +128,13 @@ def execute(parent, run_id, phase, private, guard, source, receipt,
                 require(not created, "unexpected_root_creation")
             else:
                 receipt["root_creation_attempted"] = not present(root)
-                created, identity = ensure_private(root, private, guard, create)
+                if receipt.get("require_existing_root"):
+                    require(present(root), "prior_private_root_missing")
+                    def existing_only(*args):
+                        raise WindowsStateError("prior_private_root_missing")
+                    created, identity = ensure_private(root, private, guard, existing_only)
+                else:
+                    created, identity = ensure_private(root, private, guard, create)
                 receipt["root_created"] = created
                 # Replay must never recreate a lost directory.
                 def no_create(*args):
@@ -177,7 +183,9 @@ def safe_reason(exc):
         "windows_reservation_release_unverified", "lock_negative_failed", "release_not_verified",
         "crash_persistence_not_verified", "crash_negative_failed", "reservation_missing",
         "fixture_root_must_be_empty", "windows_guard_source_invalid", "windows_guard_source_mismatch",
-        "request_rejected", "creation_parent_file_authority_rejected"
+        "request_rejected", "creation_parent_file_authority_rejected",
+        "windows_reservation_creation_scope_rejected", "windows_reservation_descriptor_failed",
+        "windows_reservation_create_failed", "prior_private_root_missing", "prior_fixture_missing"
     }
     stable.update(f"windows_state_security_unverified:{phase}:{code}"
                   for phase in ("file", "root_or_ancestor")
@@ -205,6 +213,13 @@ def main():
         registry.require_owner()
         parent = Path(os.environ["LOCALAPPDATA"]) / "ReqSys"
         source = Path(__file__).resolve().parent / "desktop_gitlab_capacity_claim.py"
+        # V8 created the root and an isolated failed fixture. Preserve both.
+        root = parent / ROOT_NAME
+        require(present(root), "prior_private_root_missing")
+        prior_fixture = root / ("ollama-win-qual-" + PRIOR_RUN)
+        require(present(prior_fixture), "prior_fixture_missing")
+        directory_id(prior_fixture)
+        receipt["require_existing_root"] = True
         execute(parent, os.environ["GITHUB_RUN_ID"], phase, registry.WindowsPrivateFiles(),
                 verified_guard(source), source, receipt,
                 parent_guard=verified_creation_parent(source))
