@@ -1,3 +1,12 @@
 # Preserve the audited pre-change source bytes on Windows and Unix checkouts.
 tests/fixtures/pr71_admission_before_resume.cjs text eol=lf
 scripts/desktop_gitlab_capacity_claim.py text eol=lf
+scripts/reqsys_ollama_gateway/capacity_boundary.py text eol=lf
+scripts/reqsys_ollama_gateway/runtime_capacity_provider.py text eol=lf
+scripts/reqsys_ollama_gateway/recovery_activation.py text eol=lf
+scripts/reqsys_ollama_gateway/native_recovery_ports.py text eol=lf
+scripts/qualify_ollama_recovery_binding.py text eol=lf
+tests/test_native_recovery_ports.py text eol=lf
+tests/test_qualify_ollama_recovery_binding.py text eol=lf
+scripts/ollama_recovery_admission.cjs text eol=lf
+tests/test_ollama_recovery_admission.cjs text eol=lf

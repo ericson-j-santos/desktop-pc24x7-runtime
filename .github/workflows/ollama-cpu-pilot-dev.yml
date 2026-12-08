@@ -20,6 +20,7 @@ on:
         options:
           - inventory
           - smoke
+          - recovery-qualify
       candidate_sha:
         description: "Exact reviewed full SHA for isolated DEV validation"
         required: false
@@ -630,10 +631,11 @@ jobs:
           exit $LASTEXITCODE
 
   physical_runner_watchdog:
-    needs: resolve_rules
+    needs: [resolve_rules, recovery_qualification_contract]
     if: >-
-      needs.resolve_rules.result == 'success' &&
-      github.event.action != 'edited'
+      always() && ((needs.resolve_rules.result == 'success' &&
+      github.event.action != 'edited') ||
+      needs.recovery_qualification_contract.result == 'success')
     name: Physical runner queue watchdog
     runs-on: windows-latest
     timeout-minutes: 2
@@ -642,7 +644,7 @@ jobs:
       contents: read
     env:
       TARGET_RUN_ID: ${{ github.run_id }}
-      TARGET_JOB_NAME: Read-only local Ollama CPU pilot
+      TARGET_JOB_NAME: ${{ inputs.mode == 'recovery-qualify' && 'Native recovery-only binding and readback' || 'Read-only local Ollama CPU pilot' }}
       STALL_AFTER_SECONDS: "60"
       CORRELATION_ID: ollama-cpu-pilot-watchdog-${{ github.run_id }}-${{ github.run_attempt }}
 
@@ -651,7 +653,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ericson-j-santos/chatgpt-operational-rules
-          ref: ${{ needs.resolve_rules.outputs.sha }}
+          ref: ${{ needs.resolve_rules.outputs.sha || needs.recovery_qualification_contract.outputs.rules_sha }}
           path: _rules
           fetch-depth: 1
           persist-credentials: false
@@ -746,3 +748,125 @@ jobs:
               repo: context.repo.repo,
               run_id: Number(process.env.TARGET_RUN_ID),
             });
+
+  recovery_qualification_contract:
+    name: Independent recovery-only contract validator
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/recovery/ollama-timeout-prevalidation-47708622531' &&
+      inputs.mode == 'recovery-qualify' && github.actor == 'ericson-j-santos'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    outputs:
+      rules_sha: ${{ steps.admit.outputs.rules_sha }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Admit one new recovery-only request, not V13 smoke
+        id: admit
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+        with:
+          script: |
+            const {admit} = require('./scripts/ollama_recovery_admission.cjs');
+            const receipt = await admit(github, context, process.env);
+            core.setOutput('rules_sha', receipt.rules_sha);
+            core.info('RECOVERY_ONLY_REQUEST_ADMITTED:' + receipt.source_sha);
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - name: Validate exact candidate, zero-model contract and negative controls
+        env:
+          PYTHONPATH: scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          python -B -m unittest discover -s tests -p 'test_native_recovery_ports.py' -v
+          python -B -m unittest discover -s tests -p 'test_qualify_ollama_recovery_binding.py' -v
+          node --test tests/test_ollama_recovery_admission.cjs
+          test -z "$(git status --porcelain)"
+          echo 'RECOVERY_ONLY_INDEPENDENT_CONTRACTS_PASSED'
+
+  recovery_qualification_native:
+    name: Native recovery-only binding and readback
+    needs: recovery_qualification_contract
+    if: needs.recovery_qualification_contract.result == 'success'
+    runs-on: [self-hosted, Windows, X64, pc24x7, desktop-runtime, runtime-dev, desktop-pdqk954]
+    timeout-minutes: 6
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    env:
+      CORRELATION_ID: todo39-recovery-${{ github.run_id }}
+    steps:
+      - name: Checkout exact recovery-only candidate
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checkout exact canonical rules
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: ericson-j-santos/chatgpt-operational-rules
+          ref: ${{ needs.recovery_qualification_contract.outputs.rules_sha }}
+          path: _rules
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Re-admit physical host and request
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+        with:
+          script: |
+            if (String(process.env.COMPUTERNAME).toUpperCase() !== 'DESKTOP-PDQK954' || process.env.RUNNER_NAME !== 'DESKTOP-PDQK954-runtime') throw Error('RECOVERY_HOST_SCOPE_DENIED');
+            await require('./scripts/ollama_recovery_admission.cjs').admit(github, context, process.env);
+      - name: Materialize exclusive governed Runtime worktree
+        id: session
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:COMPUTERNAME -ne 'DESKTOP-PDQK954' -or $env:GITHUB_RUN_ATTEMPT -ne '1') { throw 'RECOVERY_HOST_SCOPE_DENIED' }
+          $launcher = Join-Path $env:GITHUB_WORKSPACE '_rules\scripts\session_launcher.py'
+          $policy = Join-Path $env:GITHUB_WORKSPACE '_rules\config\command-gateway.policy.json'
+          $raw = & python $launcher --policy $policy --repo $env:GITHUB_WORKSPACE --session-prefix 'todo39-recovery' --correlation-id $env:CORRELATION_ID --expected-head $env:GITHUB_SHA --sync-ref 'origin/recovery/ollama-timeout-prevalidation-47708622531' --require-runner-version-preflight
+          if ($LASTEXITCODE -ne 0) { throw 'RECOVERY_SESSION_LAUNCH_FAILED' }
+          $s = (@($raw)[-1] | ConvertFrom-Json)
+          if ($s.result -ne 'SESSION_LAUNCH_OK' -or $s.state_validated -ne $true -or $s.runner_version_preflight.ok -ne $true) { throw 'RECOVERY_SESSION_INVALID' }
+          "target_path=$($s.target_path)" | Add-Content $env:GITHUB_OUTPUT
+          "session_id=$($s.session_id)" | Add-Content $env:GITHUB_OUTPUT
+      - name: Recheck immutable admission immediately before the native operation
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+        with:
+          script: |
+            await require('./scripts/ollama_recovery_admission.cjs').admit(github, context, process.env);
+      - name: Bind in isolation and independently re-read the native owner-qualified root
+        shell: powershell
+        env:
+          TARGET_PATH: ${{ steps.session.outputs.target_path }}
+          SESSION_ID: ${{ steps.session.outputs.session_id }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $gateway = Join-Path $env:GITHUB_WORKSPACE '_rules\scripts\command_gateway.py'
+          $policy = Join-Path $env:GITHUB_WORKSPACE '_rules\config\command-gateway.policy.json'
+          $script = Join-Path $env:TARGET_PATH 'scripts\qualify_ollama_recovery_binding.py'
+          $results = @()
+          foreach ($phase in @('bind','readback')) {
+            $argv = @('--policy',$policy,'--correlation-id',"$($env:CORRELATION_ID)-$phase",'run','--cwd',$env:TARGET_PATH,'--session-id',$env:SESSION_ID,'--risk','1','--timeout','90','--expected-head',$env:GITHUB_SHA,'--','python','-B',$script,$phase)
+            $raw = & python $gateway @argv
+            $rc = $LASTEXITCODE
+            $event = (@($raw)[-1] | ConvertFrom-Json)
+            if ($rc -ne 0 -or $event.command_exit_code -ne 0 -or $event.result -ne 'ok' -or $event.state_changed -ne $false) { throw "RECOVERY_GATEWAY_OR_COMMAND_BLOCKED:$phase" }
+            $r = ($event.stdout.Trim() | ConvertFrom-Json)
+            if ($r.ok -ne $true -or $r.phase -ne $phase -or $r.source_sha -ne $env:GITHUB_SHA -or $r.correlation_id -ne $env:CORRELATION_ID -or $r.host -ne 'DESKTOP-PDQK954' -or $r.qualified_run -ne '47813417552' -or $r.isolated_binding -ne $true -or $r.replay_verified -ne $true -or $r.model_calls -ne 0 -or $r.reservation_calls -ne 0 -or $r.service_started -ne $false -or $r.resume_authorized -ne $false -or $r.operational_acceptance -ne $false -or $r.root_fingerprint -notmatch '^[0-9a-f]{64}$' -or $r.package_sha256 -notmatch '^[0-9a-f]{64}$') { throw "RECOVERY_READBACK_INVALID:$phase" }
+            $results += $r
+          }
+          if ($results.Count -ne 2 -or $results[0].root_fingerprint -ne $results[1].root_fingerprint -or $results[0].package_sha256 -ne $results[1].package_sha256) { throw 'RECOVERY_INDEPENDENT_IDENTITY_DRIFT' }
+          Write-Host ('RECOVERY_ONLY_NATIVE_BINDING_QUALIFIED:' + $env:GITHUB_SHA + ':MODEL_CALLS=0:RESUME_AUTHORIZED=false')
