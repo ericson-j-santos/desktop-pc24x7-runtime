@@ -210,7 +210,17 @@ def task_summary(raw: bytes | None) -> dict:
             if element.tag.rsplit("}", 1)[-1] == tag:
                 return element.text
         return None
-    enabled = find_last("Enabled")
+    # Task Settings/Enabled is distinct from each trigger's Enabled flag.
+    ns = "{http://schemas.microsoft.com/windows/2004/02/mit/task}"
+    require(document.tag == ns + "Task", "task_xml_root_invalid")
+    settings = document.findall(ns + "Settings")
+    require(len(settings) == 1, "task_settings_ambiguous")
+    enabled_nodes = settings[0].findall(ns + "Enabled")
+    require(len(enabled_nodes) == 1, "task_enabled_ambiguous")
+    node = enabled_nodes[0]
+    require(len(node) == 0 and node.text in ("true", "false"),
+            "task_enabled_invalid")
+    enabled = node.text
     return {"query_status": "observed", "task_enabled": enabled == "true",
             "interval_is_six_minutes": find_last("Interval") == "PT6M",
             "interactive_logon_type": find_last("LogonType") == "InteractiveToken",
